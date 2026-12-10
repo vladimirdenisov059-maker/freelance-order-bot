@@ -1,0 +1,35 @@
+name: Search freelance orders
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+permissions:
+  contents: read
+concurrency:
+  group: freelance-search
+  cancel-in-progress: false
+jobs:
+  search:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore sent history
+        uses: actions/cache/restore@v4
+        with:
+          path: vacancies.sqlite3
+          key: sent-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            sent-
+      - name: Search and send
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          FREELANCEHUNT_TOKEN: ${{ secrets.FREELANCEHUNT_TOKEN }}
+        run: python3 main.py
+      - name: Save sent history
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: vacancies.sqlite3
+          key: sent-${{ github.run_id }}-${{ github.run_attempt }}
