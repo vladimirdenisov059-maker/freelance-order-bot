@@ -1,6 +1,11 @@
 name: Search freelance orders
 on:
   workflow_dispatch:
+    inputs:
+      test_telegram:
+        description: Test Telegram delivery only
+        type: boolean
+        default: false
   schedule:
     - cron: '7,22,37,52 * * * *'
 permissions:
@@ -23,6 +28,7 @@ jobs:
             sent-
       - name: Search and send
         env:
+          TEST_TELEGRAM: ${{ inputs.test_telegram }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           FREELANCEHUNT_TOKEN: ${{ secrets.FREELANCEHUNT_TOKEN }}
