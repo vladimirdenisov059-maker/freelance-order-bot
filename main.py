@@ -75,6 +75,9 @@ def send(job):
 def main():
     if not os.getenv('TELEGRAM_BOT_TOKEN') or not os.getenv('TELEGRAM_CHAT_ID'):
         raise SystemExit('Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID')
+    if os.getenv('TEST_TELEGRAM') == 'true':
+        send({'title': 'Проверка бота', 'description': 'Доставка в Telegram работает.', 'url': 'https://www.fl.ru/', 'source': 'Тест'})
+        return
     terms = [t.strip() for t in os.getenv('SEARCH_TERMS', DEFAULT_TERMS).split(';') if t.strip()]
     errors = []
     with sqlite3.connect(DB) as db:
@@ -93,7 +96,8 @@ def main():
                     db.execute('INSERT INTO sent VALUES (?, ?)', (job['id'], datetime.now(timezone.utc).isoformat()))
                     db.commit()
             except Exception as exc:
-                errors.append(f'{source}: {type(exc).__name__}')
+                status = getattr(exc, 'code', None)
+                errors.append(f'{source}: {type(exc).__name__}' + (f' HTTP {status}' if status else ''))
         if errors:
             raise SystemExit('Ошибки источников или Telegram: ' + '; '.join(errors))
 
