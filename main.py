@@ -41,6 +41,23 @@ def fl_jobs(data, terms):
 
 
 
+def freelancehunt_rss_jobs(data, terms):
+    root = ET.fromstring(data)
+    items = root.findall('./channel/item')
+    if not items:
+        raise ValueError('Freelancehunt RSS has no items')
+    for item in items:
+        title = clean(item.findtext('title'))
+        description = clean(item.findtext('description'))
+        url = (item.findtext('link') or '').strip()
+        parsed = urllib.parse.urlsplit(url)
+        if parsed.scheme != 'https' or parsed.hostname != 'freelancehunt.com' or not parsed.path.startswith('/project/'):
+            continue
+        canonical = urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, parsed.path, '', ''))
+        if matches(title + ' ' + description, terms):
+            yield {'id': 'freelancehunt-rss:' + canonical, 'title': title, 'description': description, 'url': canonical, 'source': 'Freelancehunt'}
+
+
 def freelancehunt_jobs(terms):
     token = os.environ['FREELANCEHUNT_TOKEN']
     headers = {'Authorization': 'Bearer ' + token, 'Accept-Language': 'ru', 'User-Agent': 'VacancyFinder/1.0'}
@@ -83,8 +100,7 @@ def main():
     with sqlite3.connect(DB) as db:
         db.execute('CREATE TABLE IF NOT EXISTS sent (id TEXT PRIMARY KEY, sent_at TEXT NOT NULL)')
         sources = [('FL.ru', lambda: fl_jobs(fetch(FL_URL), terms))]
-        if os.getenv('FREELANCEHUNT_TOKEN'):
-            sources.append(('Freelancehunt', lambda: freelancehunt_jobs(terms)))
+        sources.append(('Freelancehunt', lambda: freelancehunt_rss_jobs(fetch('https://freelancehunt.com/projects.rss'), terms)))
         if os.getenv('ENABLE_HH', '').lower() == 'true':
             sources.append(('hh.ru', hh_jobs))
         for source, get_jobs in sources:
