@@ -7,6 +7,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
+from pathlib import Path
 
 FL_URL = 'https://www.fl.ru/rss/all.xml'
 DEFAULT_TERMS = 'telegram;телеграм;чат-бот;чатбот;chatbot;бота;ботов;бот для;бот на;ии;искусственн;нейросет;gpt;llm;ai агент;автоматизац;n8n;python;парсинг;парсер'
@@ -14,7 +15,7 @@ DB = os.getenv('DB_PATH', 'vacancies.sqlite3')
 
 # --- Профиль Владимира: что интересно и что отсекать ---
 MIN_BUDGET_RUB = int(os.getenv('MIN_BUDGET_RUB', '5000'))
-DIGEST_SIZE = int(os.getenv('DIGEST_SIZE', '5'))
+DIGEST_SIZE = max(1, min(5, int(os.getenv('DIGEST_SIZE', '5'))))
 MIN_SCORE = int(os.getenv('MIN_SCORE', '3'))
 # Примерные курсы для сравнения бюджетов; при необходимости поправить в настройках
 RATES = {'RUB': 1.0, 'UAH': float(os.getenv('UAH_RUB', '2.0')), 'USD': float(os.getenv('USD_RUB', '80')), 'EUR': float(os.getenv('EUR_RUB', '90'))}
@@ -61,6 +62,9 @@ def score(job):
     if rub is not None and not hourly and rub < MIN_BUDGET_RUB:
         return None, f'бюджет {raw} < {MIN_BUDGET_RUB} ₽'
     strong, medium = found(text, STRONG), found(text, MEDIUM)
+    title_skills = found(job['title'], STRONG) | found(job['title'], MEDIUM)
+    if strong == {'ИИ'} and not medium and not title_skills:
+        return None, 'ИИ упомянут лишь в описании продукта, задача не определена'
     points = 3 * len(strong) + 2 * len(medium)
     cat = job.get('category', '').casefold()
     if any(w in cat for w in ('программ', 'бот', 'ai', 'ии', 'автоматиз')):
@@ -102,36 +106,6 @@ def fl_jobs(data, terms=None):
         cats = ' / '.join(c.text or '' for c in item.findall('category'))
         yield {'id': 'fl:' + (item.findtext('guid') or url), 'title': title, 'description': description, 'url': url, 'source': 'FL.ru', 'category': cats}
 
-
-
-def freelancehunt_rss_jobs(data, terms=None):
-    root = ET.fromstring(data)
-    items = root.findall('./channel/item')
-    if not items:
-        raise ValueError('Freelancehunt RSS has no items')
-    for item in items:
-        title = clean(item.findtext('title'))
-        description = clean(item.findtext('description'))
-        url = (item.findtext('link') or '').strip()
-        parsed = urllib.parse.urlsplit(url)
-        if parsed.scheme != 'https' or parsed.hostname != 'freelancehunt.com' or not parsed.path.startswith('/project/'):
-            continue
-        canonical = urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, parsed.path, '', ''))
-        cats = ' / '.join(c.text or '' for c in item.findall('category'))
-        yield {'id': 'freelancehunt-rss:' + canonical, 'title': title, 'description': description, 'url': canonical, 'source': 'Freelancehunt', 'category': cats}
-
-
-def freelancehunt_jobs(terms):
-    token = os.environ['FREELANCEHUNT_TOKEN']
-    headers = {'Authorization': 'Bearer ' + token, 'Accept-Language': 'ru', 'User-Agent': 'VacancyFinder/1.0'}
-    payload = json.loads(fetch('https://api.freelancehunt.com/v2/projects', headers=headers))
-    for project in payload['data']:
-        attrs = project.get('attributes') or {}
-        title = clean(attrs.get('name', ''))
-        description = clean(attrs.get('description_html') or attrs.get('description') or '')
-        url = (project.get('links') or {}).get('self', '')
-        if matches(title + ' ' + description, terms) and url.startswith('https://freelancehunt.com/'):
-            yield {'id': 'freelancehunt:' + str(project['id']), 'title': title, 'description': description, 'url': url, 'source': 'Freelancehunt'}
 
 
 def hh_jobs():
@@ -179,8 +153,15 @@ def collect(db, sources):
     return errors, stats
 
 
+def rescore_saved(db):
+    for job_id, data in db.execute("SELECT id, data FROM seen WHERE id LIKE 'fl:%' OR id LIKE 'hh:%'").fetchall():
+        points, why = score(json.loads(data))
+        db.execute('UPDATE seen SET score = ?, why = ? WHERE id = ?', (points, why, job_id))
+    db.commit()
+
+
 def pick(db):
-    rows = db.execute("SELECT id, data, score, why FROM seen WHERE score IS NOT NULL AND id NOT IN (SELECT id FROM sent) "
+    rows = db.execute("SELECT id, data, score, why FROM seen WHERE score IS NOT NULL AND (id LIKE 'fl:%' OR id LIKE 'hh:%') AND id NOT IN (SELECT id FROM sent) "
                       "AND found_at >= datetime('now', '-3 days') ORDER BY score DESC, found_at DESC LIMIT ?", (DIGEST_SIZE,)).fetchall()
     return [(json.loads(d), sc, why, i) for i, d, sc, why in rows]
 
@@ -195,12 +176,12 @@ def main():
     with sqlite3.connect(DB) as db:
         db.execute('CREATE TABLE IF NOT EXISTS sent (id TEXT PRIMARY KEY, sent_at TEXT NOT NULL)')
         db.execute('CREATE TABLE IF NOT EXISTS seen (id TEXT PRIMARY KEY, data TEXT, score INTEGER, why TEXT, found_at TEXT NOT NULL)')
-        fl_file, fh_file = os.getenv('FL_FILE'), os.getenv('FH_FILE')  # для проверки на сохранённых лентах
-        sources = [('FL.ru', lambda: fl_jobs(open(fl_file, 'rb').read() if fl_file else fetch(FL_URL), None)),
-                   ('Freelancehunt', lambda: freelancehunt_rss_jobs(open(fh_file, 'rb').read() if fh_file else fetch('https://freelancehunt.com/projects.rss'), None))]
+        fl_file = os.getenv('FL_FILE')  # проверка на сохранённой ленте
+        sources = [('FL.ru', lambda: fl_jobs(Path(fl_file).read_bytes() if fl_file else fetch(FL_URL), None))]
         if os.getenv('ENABLE_HH', '').lower() == 'true':
             sources.append(('hh.ru', hh_jobs))
         errors, stats = collect(db, sources)
+        rescore_saved(db)
         print(f"Новых заказов: {stats['new']}, подходят профилю: {stats['kept']}")
         if os.getenv('DIGEST') == 'true':
             picked = pick(db)
