@@ -5,6 +5,7 @@ import re
 import sqlite3
 import ssl
 import urllib.parse
+import urllib.error
 import urllib.request
 import uuid
 import xml.etree.ElementTree as ET
@@ -85,7 +86,7 @@ def score(job):
 def fetch(url, data=None, headers=None):
     req = urllib.request.Request(url, data=data, headers=headers or {'User-Agent': 'VacancyFinder/1.0'})
     context = None
-    if url in (AUTH_URL, AI_URL):
+    if url in (AUTH_URL, AI_URL, 'https://api.giga.chat/v1/models'):
         context = ssl.create_default_context()
         context.load_verify_locations(cafile=str(Path(__file__).with_name('gigachat-root-ca.pem')))
     with urllib.request.urlopen(req, timeout=30, context=context) as response:
@@ -216,8 +217,14 @@ def ask_ai(job, comment=None):
     headers = {'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'Accept': 'application/json'}
     try:
         raw = fetch(AI_URL, data=body, headers=headers).decode('utf-8', 'replace')
-    except Exception:
+    except urllib.error.HTTPError as exc:
         print('GigaChat stage: completion')
+        if exc.code == 404:
+            try:
+                available = json.loads(fetch('https://api.giga.chat/v1/models', headers=headers))
+                print('Available model IDs:', ', '.join(str(m.get('id', '')) for m in available.get('data', [])))
+            except Exception as diagnostic:
+                print('Model list error:', type(diagnostic).__name__, getattr(diagnostic, 'code', ''))
         raise
     try:
         content = json.loads(raw)['choices'][0]['message']['content']
