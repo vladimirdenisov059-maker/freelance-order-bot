@@ -205,12 +205,20 @@ def ask_ai(job, comment=None):
     auth_headers = {'Authorization': 'Basic ' + os.environ['GIGACHAT_AUTH_KEY'].strip(),
                     'Content-Type': 'application/x-www-form-urlencoded', 'Accept': 'application/json',
                     'RqUID': str(uuid.uuid4())}
-    auth = fetch(AUTH_URL, data=urllib.parse.urlencode({'scope': 'GIGACHAT_API_PERS'}).encode(), headers=auth_headers)
+    try:
+        auth = fetch(AUTH_URL, data=urllib.parse.urlencode({'scope': 'GIGACHAT_API_PERS'}).encode(), headers=auth_headers)
+    except Exception:
+        print('GigaChat stage: authorization')
+        raise
     token = json.loads(auth)['access_token']
     body = json.dumps({'model': AI_MODEL, 'temperature': 0.4,
                        'messages': [{'role': 'system', 'content': AI_INSTRUCTIONS}, {'role': 'user', 'content': user}]}).encode()
     headers = {'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'Accept': 'application/json'}
-    raw = fetch(AI_URL, data=body, headers=headers).decode('utf-8', 'replace')
+    try:
+        raw = fetch(AI_URL, data=body, headers=headers).decode('utf-8', 'replace')
+    except Exception:
+        print('GigaChat stage: completion')
+        raise
     try:
         content = json.loads(raw)['choices'][0]['message']['content']
         content = re.sub(r'^```(?:json)?\s*|\s*```$', '', content.strip())
