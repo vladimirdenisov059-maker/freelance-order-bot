@@ -6,8 +6,13 @@ on:
         description: Test Telegram delivery only
         type: boolean
         default: false
+      digest:
+        description: Send the daily digest now
+        type: boolean
+        default: false
   schedule:
-    - cron: '7,22,37,52 * * * *'
+    - cron: '17,47 * * * *'   # каждые 30 минут: тихо собирать и оценивать заказы
+    - cron: '5 6 * * *'       # 06:05 UTC = 09:05 МСК: одна подборка до 5 заказов
 permissions:
   contents: read
 concurrency:
@@ -19,21 +24,21 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - name: Restore sent history
+      - name: Restore history
         uses: actions/cache/restore@v4
         with:
           path: vacancies.sqlite3
           key: sent-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             sent-
-      - name: Search and send
+      - name: Collect, score and (once a day) send digest
         env:
           TEST_TELEGRAM: ${{ inputs.test_telegram }}
+          DIGEST: ${{ github.event.schedule == '5 6 * * *' || inputs.digest }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          FREELANCEHUNT_TOKEN: ${{ secrets.FREELANCEHUNT_TOKEN }}
         run: python3 main.py
-      - name: Save sent history
+      - name: Save history
         if: always()
         uses: actions/cache/save@v4
         with:
