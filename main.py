@@ -239,6 +239,8 @@ def analyse_and_send(db, job, comment=None, key=None, test=False):
         ai = ask_ai(job, comment)
     except Exception as exc:
         print('AI error:', type(exc).__name__, getattr(exc, 'code', ''))
+        if getattr(exc, 'reason', None) is not None:
+            print('Connection failure type:', type(exc.reason).__name__)
         if test:
             raise SystemExit('Тест не выполнен: ИИ не ответил; сообщение не отправлено.') from None
         ai = None
