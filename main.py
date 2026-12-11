@@ -198,8 +198,14 @@ def ask_ai(job, comment=None):
     body = json.dumps({'model': AI_MODEL, 'temperature': 0.4, 'response_format': {'type': 'json_object'},
                        'messages': [{'role': 'system', 'content': AI_INSTRUCTIONS}, {'role': 'user', 'content': user}]}).encode()
     headers = {'Authorization': 'Bearer ' + os.environ['GITHUB_TOKEN'], 'Content-Type': 'application/json', 'Accept': 'application/json'}
-    answer = json.loads(fetch(AI_URL, data=body, headers=headers))
-    return json.loads(answer['choices'][0]['message']['content'])
+    raw = fetch(AI_URL, data=body, headers=headers).decode('utf-8', 'replace')
+    try:
+        content = json.loads(raw)['choices'][0]['message']['content']
+        content = re.sub(r'^```(?:json)?\s*|\s*```$', '', content.strip())
+        return json.loads(content[content.find('{'):content.rfind('}') + 1])
+    except Exception:
+        print('AI raw answer start:', raw[:300].replace(os.environ.get('GITHUB_TOKEN', '~'), '***'))
+        raise
 
 
 def card_text(key, job, ai):
