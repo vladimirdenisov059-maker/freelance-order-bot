@@ -3,11 +3,8 @@ import json
 import os
 import re
 import sqlite3
-import ssl
 import urllib.parse
-import urllib.error
 import urllib.request
-import uuid
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
@@ -57,6 +54,15 @@ def score(job):
     """Оценка заказа: (баллы, причины) или (None, причина отказа)."""
     text = ' '.join([job['title'], job['title'], job['description'], job.get('category', '')])
     low = text.casefold()
+    title = job['title'].casefold()
+    if re.search(r'\bgeo[\s-]*(продвиж|оптимизац)', title):
+        return None, 'продвижение в поисковых системах, не разработка ИИ'
+    if re.search(r'битрикс\s*24|bitrix\s*24', title):
+        return None, 'неподтверждённый опыт работы с Битрикс24'
+    if re.search(r'монтаж\s+рилс|рилс\s*\+|smm[\s-]*специалист', title):
+        return None, 'задача не относится к основным услугам'
+    if 'иллюстрации' in found(text, MEDIUM) and not found(job['title'], STRONG) and not found(job['title'], MEDIUM):
+        return None, 'направление не подтверждено названием заказа'
     for word in STOP:
         if word in low:
             return None, 'стоп-слово: ' + word
@@ -86,9 +92,6 @@ def score(job):
 def fetch(url, data=None, headers=None):
     req = urllib.request.Request(url, data=data, headers=headers or {'User-Agent': 'VacancyFinder/1.0'})
     context = None
-    if url in (AUTH_URL, AI_URL, 'https://api.giga.chat/v1/models'):
-        context = ssl.create_default_context()
-        context.load_verify_locations(cafile=str(Path(__file__).with_name('gigachat-root-ca.pem')))
     with urllib.request.urlopen(req, timeout=30, context=context) as response:
         return response.read(2_000_000)
 
@@ -174,12 +177,11 @@ def pick(db):
 
 
 # ===================== ИИ-агент откликов =====================
-AI_URL = 'https://api.giga.chat/v1/chat/completions'
-AUTH_URL = 'https://ngw.devices.sberbank.ru:9443/api/v2/oauth'
-AI_MODEL = os.getenv('AI_MODEL', 'GigaChat-2-Max')
+AI_URL = 'https://openrouter.ai/api/v1/chat/completions'
+AI_MODEL = 'openrouter/free'  # только бесплатные модели, без платного переключения
 PROFILE_FILE = Path(__file__).with_name('profile.md')
 AI_INSTRUCTIONS = """Ты помощник фрилансера. Тебе дан профиль исполнителя и заказ с FL.ru.
-Проанализируй заказ честно, не выдумывай опыт, которого нет в профиле.
+Проанализируй заказ честно, не выдумывай опыт, которого нет в профиле. Учитывай, что сайты, созданные совместно с внучками, не подтверждают опыт редизайна интернет-магазинов. Не обещай заказчику работу, которую исполнитель не делал. Если непонятны объём, бюджет или сроки, напиши «уточнить».
 Верни ТОЛЬКО JSON с полями:
 "fit": число 0-10 — насколько заказ подходит исполнителю;
 "spend": "да" или "нет" — стоит ли тратить платный отклик (их мало);
@@ -187,8 +189,8 @@ AI_INSTRUCTIONS = """Ты помощник фрилансера. Тебе дан
 "risks": коротко — риски и неясности (или "нет");
 "price": ориентир цены в рублях или "уточнить";
 "days": ориентир срока или "уточнить";
-"case": какой кейс из профиля показать;
-"reply": текст отклика заказчику по правилам стиля из профиля, со ссылкой на портфолио."""
+"case": какой подтверждённый кейс из профиля показать, либо «подходящего кейса нет»;
+"reply": если стоит откликаться — конкретный текст по правилам профиля со ссылкой на портфолио; иначе «Отклик не рекомендуется». Не оставляй поля пустыми."""
 
 
 def tg(method, **params):
@@ -203,35 +205,24 @@ def ask_ai(job, comment=None):
     user = f"ПРОФИЛЬ:\n{PROFILE_FILE.read_text(encoding='utf-8')}\n\nЗАКАЗ:\n{job['title']}\nКатегория: {job.get('category', '')}\n{job['description'][:3000]}\nСсылка: {job['url']}"
     if comment:
         user += f"\n\nПРЕДЫДУЩИЙ ЧЕРНОВИК ОТКЛОНЁН. Замечание исполнителя: {comment}\nПерепиши с учётом замечания."
-    auth_headers = {'Authorization': 'Basic ' + os.environ['GIGACHAT_AUTH_KEY'].strip(),
-                    'Content-Type': 'application/x-www-form-urlencoded', 'Accept': 'application/json',
-                    'RqUID': str(uuid.uuid4())}
-    try:
-        auth = fetch(AUTH_URL, data=urllib.parse.urlencode({'scope': 'GIGACHAT_API_PERS'}).encode(), headers=auth_headers)
-    except Exception:
-        print('GigaChat stage: authorization')
-        raise
-    token = json.loads(auth)['access_token']
     body = json.dumps({'model': AI_MODEL, 'temperature': 0.4,
                        'messages': [{'role': 'system', 'content': AI_INSTRUCTIONS}, {'role': 'user', 'content': user}]}).encode()
-    headers = {'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'Accept': 'application/json'}
-    try:
-        raw = fetch(AI_URL, data=body, headers=headers).decode('utf-8', 'replace')
-    except urllib.error.HTTPError as exc:
-        print('GigaChat stage: completion')
-        if exc.code == 404:
-            try:
-                available = json.loads(fetch('https://api.giga.chat/v1/models', headers=headers))
-                print('Available model IDs:', ', '.join(str(m.get('id', '')) for m in available.get('data', [])))
-            except Exception as diagnostic:
-                print('Model list error:', type(diagnostic).__name__, getattr(diagnostic, 'code', ''))
-        raise
+    headers = {'Authorization': 'Bearer ' + os.environ['OPENROUTER_API_KEY'].strip(), 'Content-Type': 'application/json', 'Accept': 'application/json'}
+    raw = fetch(AI_URL, data=body, headers=headers).decode('utf-8', 'replace')
     try:
         content = json.loads(raw)['choices'][0]['message']['content']
         content = re.sub(r'^```(?:json)?\s*|\s*```$', '', content.strip())
         result = json.loads(content[content.find('{'):content.rfind('}') + 1])
         if not isinstance(result, dict) or not all(k in result for k in ('fit', 'spend', 'need', 'risks', 'price', 'days', 'case', 'reply')):
             raise ValueError('incomplete AI response')
+        if not isinstance(result['fit'], (int, float)) or isinstance(result['fit'], bool) or not 0 <= result['fit'] <= 10:
+            raise ValueError('invalid fit score')
+        if str(result['spend']).strip().casefold() not in ('да', 'нет'):
+            raise ValueError('invalid recommendation')
+        if not all(isinstance(result[k], str) and result[k].strip() for k in ('need', 'risks', 'price', 'days', 'case', 'reply')):
+            raise ValueError('empty field')
+        if result['spend'].strip().casefold() == 'да' and 'https://disk.yandex.ru/d/lIRDHX13EpFSbg' not in result['reply']:
+            raise ValueError('reply has no portfolio link')
         return result
     except (ValueError, KeyError, IndexError, TypeError) as exc:
         raise ValueError('Invalid AI response') from exc
@@ -248,8 +239,9 @@ def card_text(key, job, ai):
             f"{e(job['url'])}\n\n<b>Черновик отклика:</b>\n{e(str(ai.get('reply', '')))}")[:4000]
 
 
-def card_buttons(key):
-    return {'inline_keyboard': [[{'text': '✅ Одобрить', 'callback_data': f'a:{key}'},
+def card_buttons(key, ai=None):
+    buttons = [{'text': '✅ Одобрить', 'callback_data': f'a:{key}'}] if ai and str(ai.get('spend', '')).strip().casefold() == 'да' else []
+    return {'inline_keyboard': [buttons + [
                                  {'text': '✏️ Исправить', 'callback_data': f'e:{key}'},
                                  {'text': '❌ Пропустить', 'callback_data': f's:{key}'}]]}
 
@@ -275,7 +267,7 @@ def analyse_and_send(db, job, comment=None, key=None, test=False):
         tg('sendMessage', chat_id=os.environ['TELEGRAM_CHAT_ID'], text=card_text(key, job, ai) + '\n\nТест: кнопки пока отключены.', parse_mode='HTML', disable_web_page_preview='true')
     else:
         tg('sendMessage', chat_id=os.environ['TELEGRAM_CHAT_ID'], text=card_text(key, job, ai), parse_mode='HTML',
-           disable_web_page_preview='true', reply_markup=card_buttons(key))
+           disable_web_page_preview='true', reply_markup=card_buttons(key, ai))
 
 
 def kv(db, k, v=None):
@@ -344,7 +336,8 @@ def main():
             except Exception as exc:
                 print('Updates error:', type(exc).__name__)
         if os.getenv('AGENT_TEST') == 'true':  # один разбор последнего присланного заказа
-            row = db.execute('SELECT s.data FROM seen s JOIN sent t ON s.id = t.id ORDER BY t.sent_at DESC, s.score DESC LIMIT 1').fetchone()
+            rescore_saved(db)
+            row = db.execute("SELECT s.data FROM seen s JOIN sent t ON s.id = t.id WHERE s.score IS NOT NULL AND s.id LIKE 'fl:%' AND julianday(t.sent_at) >= (SELECT max(julianday(sent_at)) FROM sent) - 10.0/1440 ORDER BY s.score DESC, t.sent_at DESC LIMIT 1").fetchone()
             if not row:
                 raise SystemExit('Нет присланных заказов для теста')
             analyse_and_send(db, json.loads(row[0]), test=True)
