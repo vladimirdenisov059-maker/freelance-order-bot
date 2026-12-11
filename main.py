@@ -176,7 +176,7 @@ def pick(db):
 # ===================== ИИ-агент откликов =====================
 AI_URL = 'https://api.giga.chat/v1/chat/completions'
 AUTH_URL = 'https://ngw.devices.sberbank.ru:9443/api/v2/oauth'
-AI_MODEL = os.getenv('AI_MODEL', 'GigaChat')
+AI_MODEL = os.getenv('AI_MODEL', 'GigaChat-2-Max')
 PROFILE_FILE = Path(__file__).with_name('profile.md')
 AI_INSTRUCTIONS = """Ты помощник фрилансера. Тебе дан профиль исполнителя и заказ с FL.ru.
 Проанализируй заказ честно, не выдумывай опыт, которого нет в профиле.
