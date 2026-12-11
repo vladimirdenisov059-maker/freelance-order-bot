@@ -3,6 +3,7 @@ import json
 import os
 import re
 import sqlite3
+import ssl
 import urllib.parse
 import urllib.request
 import uuid
@@ -83,7 +84,11 @@ def score(job):
 
 def fetch(url, data=None, headers=None):
     req = urllib.request.Request(url, data=data, headers=headers or {'User-Agent': 'VacancyFinder/1.0'})
-    with urllib.request.urlopen(req, timeout=30) as response:
+    context = None
+    if url in (AUTH_URL, AI_URL):
+        context = ssl.create_default_context()
+        context.load_verify_locations(cafile=str(Path(__file__).with_name('gigachat-root-ca.pem')))
+    with urllib.request.urlopen(req, timeout=30, context=context) as response:
         return response.read(2_000_000)
 
 
