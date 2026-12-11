@@ -166,6 +166,123 @@ def pick(db):
     return [(json.loads(d), sc, why, i) for i, d, sc, why in rows]
 
 
+# ===================== ИИ-агент откликов =====================
+AI_URL = 'https://models.github.ai/inference/chat/completions'
+AI_MODEL = os.getenv('AI_MODEL', 'openai/gpt-4.1-mini')
+PROFILE_FILE = Path(__file__).with_name('profile.md')
+AI_INSTRUCTIONS = """Ты помощник фрилансера. Тебе дан профиль исполнителя и заказ с FL.ru.
+Проанализируй заказ честно, не выдумывай опыт, которого нет в профиле.
+Верни ТОЛЬКО JSON с полями:
+"fit": число 0-10 — насколько заказ подходит исполнителю;
+"spend": "да" или "нет" — стоит ли тратить платный отклик (их мало);
+"need": 1-2 предложения — что на самом деле нужно заказчику;
+"risks": коротко — риски и неясности (или "нет");
+"price": ориентир цены в рублях или "уточнить";
+"days": ориентир срока или "уточнить";
+"case": какой кейс из профиля показать;
+"reply": текст отклика заказчику по правилам стиля из профиля, со ссылкой на портфолио."""
+
+
+def tg(method, **params):
+    data = urllib.parse.urlencode({k: (json.dumps(v, ensure_ascii=False) if isinstance(v, (dict, list)) else v) for k, v in params.items()}).encode()
+    result = json.loads(fetch('https://api.telegram.org/bot' + os.environ['TELEGRAM_BOT_TOKEN'] + '/' + method, data))
+    if not result.get('ok'):
+        raise RuntimeError('Telegram error in ' + method)
+    return result['result']
+
+
+def ask_ai(job, comment=None):
+    user = f"ПРОФИЛЬ:\n{PROFILE_FILE.read_text(encoding='utf-8')}\n\nЗАКАЗ:\n{job['title']}\nКатегория: {job.get('category', '')}\n{job['description'][:3000]}\nСсылка: {job['url']}"
+    if comment:
+        user += f"\n\nПРЕДЫДУЩИЙ ЧЕРНОВИК ОТКЛОНЁН. Замечание исполнителя: {comment}\nПерепиши с учётом замечания."
+    body = json.dumps({'model': AI_MODEL, 'temperature': 0.4, 'response_format': {'type': 'json_object'},
+                       'messages': [{'role': 'system', 'content': AI_INSTRUCTIONS}, {'role': 'user', 'content': user}]}).encode()
+    headers = {'Authorization': 'Bearer ' + os.environ['GITHUB_TOKEN'], 'Content-Type': 'application/json', 'Accept': 'application/json'}
+    answer = json.loads(fetch(AI_URL, data=body, headers=headers))
+    return json.loads(answer['choices'][0]['message']['content'])
+
+
+def card_text(key, job, ai):
+    e = html.escape
+    if not ai:
+        return f"<b>#{key} {e(job['title'][:150])}</b>\nАнализ не удался — посмотрите заказ сами.\n{e(job['url'])}"
+    return (f"<b>#{key} {e(job['title'][:150])}</b>\n"
+            f"Подходит: <b>{e(str(ai.get('fit', '?')))}/10</b> · тратить отклик: <b>{e(str(ai.get('spend', '?')))}</b>\n"
+            f"Суть: {e(str(ai.get('need', '')))}\nРиски: {e(str(ai.get('risks', '')))}\n"
+            f"Цена: {e(str(ai.get('price', '')))} · срок: {e(str(ai.get('days', '')))}\nКейс: {e(str(ai.get('case', '')))}\n"
+            f"{e(job['url'])}\n\n<b>Черновик отклика:</b>\n{e(str(ai.get('reply', '')))}")[:4000]
+
+
+def card_buttons(key):
+    return {'inline_keyboard': [[{'text': '✅ Одобрить', 'callback_data': f'a:{key}'},
+                                 {'text': '✏️ Исправить', 'callback_data': f'e:{key}'},
+                                 {'text': '❌ Пропустить', 'callback_data': f's:{key}'}]]}
+
+
+def analyse_and_send(db, job, comment=None, key=None):
+    try:
+        ai = ask_ai(job, comment)
+    except Exception as exc:
+        print('AI error:', type(exc).__name__, getattr(exc, 'code', ''))
+        ai = None
+    now = datetime.now(timezone.utc).isoformat()
+    if key is None:
+        key = db.execute('INSERT INTO drafts (job_id, job, ai, status, updated) VALUES (?, ?, ?, ?, ?)',
+                         (job['id'], json.dumps(job, ensure_ascii=False), json.dumps(ai, ensure_ascii=False), 'new', now)).lastrowid
+    else:
+        db.execute('UPDATE drafts SET ai = ?, status = ?, updated = ? WHERE key = ?', (json.dumps(ai, ensure_ascii=False), 'new', now, key))
+    db.commit()
+    tg('sendMessage', chat_id=os.environ['TELEGRAM_CHAT_ID'], text=card_text(key, job, ai), parse_mode='HTML',
+       disable_web_page_preview='true', reply_markup=card_buttons(key))
+
+
+def kv(db, k, v=None):
+    if v is None:
+        row = db.execute('SELECT v FROM kv WHERE k = ?', (k,)).fetchone()
+        return row[0] if row else None
+    db.execute('INSERT OR REPLACE INTO kv VALUES (?, ?)', (k, str(v)))
+    db.commit()
+
+
+def handle_updates(db):
+    """Обрабатывает нажатия кнопок и замечания пользователя (раз в запуск, без сервера)."""
+    chat = str(os.environ['TELEGRAM_CHAT_ID'])
+    offset = int(kv(db, 'offset') or 0)
+    for upd in tg('getUpdates', offset=offset, timeout=0):
+        kv(db, 'offset', upd['update_id'] + 1)
+        cb, msg = upd.get('callback_query'), upd.get('message')
+        if cb and str(cb['message']['chat']['id']) == chat:
+            tg('answerCallbackQuery', callback_query_id=cb['id'])
+            action, key = cb['data'].split(':')
+            row = db.execute('SELECT job, ai FROM drafts WHERE key = ?', (int(key),)).fetchone()
+            if not row:
+                continue
+            job, ai = json.loads(row[0]), json.loads(row[1] or 'null') or {}
+            if action == 'a':
+                db.execute("UPDATE drafts SET status = 'approved' WHERE key = ?", (int(key),))
+                tg('sendMessage', chat_id=chat, parse_mode='HTML', disable_web_page_preview='true',
+                   text=(f"<b>#{key} одобрен.</b> Откройте заказ, вставьте текст и отправьте (уйдёт 1 оплаченный отклик):\n{html.escape(job['url'])}\n\n"
+                         f"<pre>{html.escape(str(ai.get('reply', '')))}</pre>")[:4000],
+                   reply_markup={'inline_keyboard': [[{'text': '🏆 Заказчик выбрал меня', 'callback_data': f'w:{key}'}]]})
+            elif action == 's':
+                db.execute("UPDATE drafts SET status = 'skipped' WHERE key = ?", (int(key),))
+                tg('sendMessage', chat_id=chat, text=f'#{key} пропущен.')
+            elif action == 'e':
+                kv(db, 'edit_key', key)
+                tg('sendMessage', chat_id=chat, text=f'Напишите одним сообщением, что исправить в отклике #{key}. Новый вариант придёт в течение ~30 минут.')
+            elif action == 'w':
+                db.execute("UPDATE drafts SET status = 'won' WHERE key = ?", (int(key),))
+                tg('sendMessage', chat_id=chat, text=f'🏆 #{key} — в работе. Для выполнения откройте Codex или Claude Code и скажите: «выполняем заказ #{key}».')
+            db.commit()
+        elif msg and str(msg['chat']['id']) == chat and msg.get('text') and not msg['text'].startswith('/'):
+            key = kv(db, 'edit_key')
+            if key and key != '0':
+                kv(db, 'edit_key', '0')
+                row = db.execute('SELECT job FROM drafts WHERE key = ?', (int(key),)).fetchone()
+                if row:
+                    analyse_and_send(db, json.loads(row[0]), comment=msg['text'], key=int(key))
+
+
 def main():
     dry = os.getenv('DRY_RUN') == 'true'
     if not dry and (not os.getenv('TELEGRAM_BOT_TOKEN') or not os.getenv('TELEGRAM_CHAT_ID')):
@@ -176,6 +293,20 @@ def main():
     with sqlite3.connect(DB) as db:
         db.execute('CREATE TABLE IF NOT EXISTS sent (id TEXT PRIMARY KEY, sent_at TEXT NOT NULL)')
         db.execute('CREATE TABLE IF NOT EXISTS seen (id TEXT PRIMARY KEY, data TEXT, score INTEGER, why TEXT, found_at TEXT NOT NULL)')
+        db.execute('CREATE TABLE IF NOT EXISTS drafts (key INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT, job TEXT, ai TEXT, status TEXT, updated TEXT)')
+        db.execute('CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT)')
+        agent_on = not dry and os.getenv('AGENT', 'true') == 'true'
+        if agent_on:
+            try:
+                handle_updates(db)
+            except Exception as exc:
+                print('Updates error:', type(exc).__name__)
+        if os.getenv('AGENT_TEST') == 'true':  # один разбор последнего присланного заказа
+            row = db.execute('SELECT s.data FROM seen s JOIN sent t ON s.id = t.id ORDER BY t.sent_at DESC, s.score DESC LIMIT 1').fetchone()
+            if not row:
+                raise SystemExit('Нет присланных заказов для теста')
+            analyse_and_send(db, json.loads(row[0]))
+            return
         fl_file = os.getenv('FL_FILE')  # проверка на сохранённой ленте
         sources = [('FL.ru', lambda: fl_jobs(Path(fl_file).read_bytes() if fl_file else fetch(FL_URL), None))]
         if os.getenv('ENABLE_HH', '').lower() == 'true':
@@ -193,6 +324,9 @@ def main():
                 for *_, job_id in picked:
                     db.execute('INSERT OR IGNORE INTO sent VALUES (?, ?)', (job_id, datetime.now(timezone.utc).isoformat()))
                 db.commit()
+                if agent_on:
+                    for job, *_ in picked:
+                        analyse_and_send(db, job)
         if errors:
             raise SystemExit('Ошибки источников или Telegram: ' + '; '.join(errors))
 
