@@ -5,6 +5,7 @@ import re
 import sqlite3
 import urllib.parse
 import urllib.request
+import uuid
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
@@ -167,8 +168,9 @@ def pick(db):
 
 
 # ===================== ИИ-агент откликов =====================
-AI_URL = 'https://models.github.ai/inference/chat/completions'
-AI_MODEL = os.getenv('AI_MODEL', 'openai/gpt-4.1-mini')
+AI_URL = 'https://api.giga.chat/v1/chat/completions'
+AUTH_URL = 'https://ngw.devices.sberbank.ru:9443/api/v2/oauth'
+AI_MODEL = os.getenv('AI_MODEL', 'GigaChat')
 PROFILE_FILE = Path(__file__).with_name('profile.md')
 AI_INSTRUCTIONS = """Ты помощник фрилансера. Тебе дан профиль исполнителя и заказ с FL.ru.
 Проанализируй заказ честно, не выдумывай опыт, которого нет в профиле.
@@ -195,17 +197,24 @@ def ask_ai(job, comment=None):
     user = f"ПРОФИЛЬ:\n{PROFILE_FILE.read_text(encoding='utf-8')}\n\nЗАКАЗ:\n{job['title']}\nКатегория: {job.get('category', '')}\n{job['description'][:3000]}\nСсылка: {job['url']}"
     if comment:
         user += f"\n\nПРЕДЫДУЩИЙ ЧЕРНОВИК ОТКЛОНЁН. Замечание исполнителя: {comment}\nПерепиши с учётом замечания."
-    body = json.dumps({'model': AI_MODEL, 'temperature': 0.4, 'response_format': {'type': 'json_object'},
+    auth_headers = {'Authorization': 'Basic ' + os.environ['GIGACHAT_AUTH_KEY'].strip(),
+                    'Content-Type': 'application/x-www-form-urlencoded', 'Accept': 'application/json',
+                    'RqUID': str(uuid.uuid4())}
+    auth = fetch(AUTH_URL, data=urllib.parse.urlencode({'scope': 'GIGACHAT_API_PERS'}).encode(), headers=auth_headers)
+    token = json.loads(auth)['access_token']
+    body = json.dumps({'model': AI_MODEL, 'temperature': 0.4,
                        'messages': [{'role': 'system', 'content': AI_INSTRUCTIONS}, {'role': 'user', 'content': user}]}).encode()
-    headers = {'Authorization': 'Bearer ' + os.environ['GITHUB_TOKEN'], 'Content-Type': 'application/json', 'Accept': 'application/json'}
+    headers = {'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'Accept': 'application/json'}
     raw = fetch(AI_URL, data=body, headers=headers).decode('utf-8', 'replace')
     try:
         content = json.loads(raw)['choices'][0]['message']['content']
         content = re.sub(r'^```(?:json)?\s*|\s*```$', '', content.strip())
-        return json.loads(content[content.find('{'):content.rfind('}') + 1])
-    except Exception:
-        print('AI raw answer start:', raw[:300].replace(os.environ.get('GITHUB_TOKEN', '~'), '***'))
-        raise
+        result = json.loads(content[content.find('{'):content.rfind('}') + 1])
+        if not isinstance(result, dict) or not all(k in result for k in ('fit', 'spend', 'need', 'risks', 'price', 'days', 'case', 'reply')):
+            raise ValueError('incomplete AI response')
+        return result
+    except (ValueError, KeyError, IndexError, TypeError) as exc:
+        raise ValueError('Invalid AI response') from exc
 
 
 def card_text(key, job, ai):
@@ -225,11 +234,13 @@ def card_buttons(key):
                                  {'text': '❌ Пропустить', 'callback_data': f's:{key}'}]]}
 
 
-def analyse_and_send(db, job, comment=None, key=None):
+def analyse_and_send(db, job, comment=None, key=None, test=False):
     try:
         ai = ask_ai(job, comment)
     except Exception as exc:
         print('AI error:', type(exc).__name__, getattr(exc, 'code', ''))
+        if test:
+            raise SystemExit('Тест не выполнен: ИИ не ответил; сообщение не отправлено.') from None
         ai = None
     now = datetime.now(timezone.utc).isoformat()
     if key is None:
@@ -238,8 +249,11 @@ def analyse_and_send(db, job, comment=None, key=None):
     else:
         db.execute('UPDATE drafts SET ai = ?, status = ?, updated = ? WHERE key = ?', (json.dumps(ai, ensure_ascii=False), 'new', now, key))
     db.commit()
-    tg('sendMessage', chat_id=os.environ['TELEGRAM_CHAT_ID'], text=card_text(key, job, ai), parse_mode='HTML',
-       disable_web_page_preview='true', reply_markup=card_buttons(key))
+    if test:
+        tg('sendMessage', chat_id=os.environ['TELEGRAM_CHAT_ID'], text=card_text(key, job, ai) + '\n\nТест: кнопки пока отключены.', parse_mode='HTML', disable_web_page_preview='true')
+    else:
+        tg('sendMessage', chat_id=os.environ['TELEGRAM_CHAT_ID'], text=card_text(key, job, ai), parse_mode='HTML',
+           disable_web_page_preview='true', reply_markup=card_buttons(key))
 
 
 def kv(db, k, v=None):
@@ -311,7 +325,7 @@ def main():
             row = db.execute('SELECT s.data FROM seen s JOIN sent t ON s.id = t.id ORDER BY t.sent_at DESC, s.score DESC LIMIT 1').fetchone()
             if not row:
                 raise SystemExit('Нет присланных заказов для теста')
-            analyse_and_send(db, json.loads(row[0]))
+            analyse_and_send(db, json.loads(row[0]), test=True)
             return
         fl_file = os.getenv('FL_FILE')  # проверка на сохранённой ленте
         sources = [('FL.ru', lambda: fl_jobs(Path(fl_file).read_bytes() if fl_file else fetch(FL_URL), None))]
