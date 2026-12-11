@@ -301,7 +301,7 @@ def main():
         db.execute('CREATE TABLE IF NOT EXISTS seen (id TEXT PRIMARY KEY, data TEXT, score INTEGER, why TEXT, found_at TEXT NOT NULL)')
         db.execute('CREATE TABLE IF NOT EXISTS drafts (key INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT, job TEXT, ai TEXT, status TEXT, updated TEXT)')
         db.execute('CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT)')
-        agent_on = not dry and os.getenv('AGENT', 'true') == 'true'
+        agent_on = not dry and os.getenv('AGENT', 'false') == 'true'
         if agent_on:
             try:
                 handle_updates(db)
