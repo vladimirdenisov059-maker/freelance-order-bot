@@ -373,7 +373,11 @@ def main():
             if project_id:
                 if not re.fullmatch(r'\d{1,12}', project_id):
                     raise SystemExit('Некорректный номер заказа FL.ru')
-                job = next((item for item in fl_jobs(fetch(FL_URL)) if re.match(r'^https://(?:www\.)?fl\.ru/projects/' + re.escape(project_id) + r'/', item['url'])), None)
+                pattern = r'^https://(?:www\.)?fl\.ru/projects/' + re.escape(project_id) + r'/'
+                saved = [json.loads(row[0]) for row in db.execute("SELECT data FROM seen WHERE id LIKE 'fl:%'")]
+                job = next((item for item in saved if re.match(pattern, item['url'])), None)
+                if job is None:
+                    job = next((item for item in fl_jobs(fetch(FL_URL)) if re.match(pattern, item['url'])), None)
                 if not job:
                     raise SystemExit('Заказ не найден в актуальной ленте FL.ru')
             else:
