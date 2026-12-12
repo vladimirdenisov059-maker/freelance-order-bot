@@ -244,6 +244,8 @@ def ask_ai(job, comment=None):
         result = json.loads(content[content.find('{'):content.rfind('}') + 1])
         if not isinstance(result, dict) or not all(k in result for k in ('fit', 'spend', 'need', 'risks', 'price', 'days', 'case', 'reply')):
             raise ValueError('incomplete AI response')
+        if isinstance(result['fit'], str) and result['fit'].strip().isdigit():
+            result['fit'] = int(result['fit'].strip())
         if not isinstance(result['fit'], (int, float)) or isinstance(result['fit'], bool) or not 0 <= result['fit'] <= 10:
             raise ValueError('invalid fit score')
         if str(result['spend']).strip().casefold() not in ('да', 'нет'):
@@ -251,7 +253,7 @@ def ask_ai(job, comment=None):
         if not all(isinstance(result[k], str) and result[k].strip() for k in ('need', 'risks', 'price', 'days', 'case', 'reply')):
             raise ValueError('empty field')
         if result['spend'].strip().casefold() == 'да' and 'https://disk.yandex.ru/d/lIRDHX13EpFSbg' not in result['reply']:
-            raise ValueError('reply has no portfolio link')
+            result['reply'] += '\nПортфолио: https://disk.yandex.ru/d/lIRDHX13EpFSbg'
         if result['spend'].strip().casefold() == 'нет':
             result['reply'] = 'Отклик не рекомендуется'
         if re.search(r'(?i)\bвладимир\s*[,!]', result['reply']) and 'владимир' not in job['description'].casefold():
@@ -286,6 +288,9 @@ def analyse_and_send(db, job, comment=None, key=None, test=False):
         ai = ask_ai(job, comment)
     except Exception as exc:
         print('AI error:', type(exc).__name__, getattr(exc, 'code', ''))
+        allowed = {'incomplete AI response', 'invalid fit score', 'invalid recommendation', 'empty field', 'reply addresses freelancer as client', 'invalid description of Claude', 'empty AI response'}
+        if exc.__cause__ and str(exc.__cause__) in allowed:
+            print('AI validation:', str(exc.__cause__))
         if getattr(exc, 'reason', None) is not None:
             print('Connection failure type:', type(exc.reason).__name__)
         if test:
