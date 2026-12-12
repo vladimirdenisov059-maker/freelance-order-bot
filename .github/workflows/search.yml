@@ -48,7 +48,7 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           AGENT_TEST: ${{ inputs.agent_test }}
           TEST_PROJECT_ID: ${{ inputs.test_project_id }}
-          ENABLE_KWORK: 'true'
+          ENABLE_KWORK: 'false'
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: python3 main.py
       - name: Save history

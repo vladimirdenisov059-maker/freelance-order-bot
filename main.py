@@ -198,7 +198,7 @@ def rescore_saved(db):
 
 
 def pick(db):
-    rows = db.execute("SELECT id, data, score, why FROM seen WHERE score IS NOT NULL AND (id LIKE 'fl:%' OR id LIKE 'hh:%' OR id LIKE 'kwork:%') AND id NOT IN (SELECT id FROM sent) "
+    rows = db.execute("SELECT id, data, score, why FROM seen WHERE score IS NOT NULL AND (id LIKE 'fl:%' OR id LIKE 'hh:%') AND id NOT IN (SELECT id FROM sent) "
                       "AND found_at >= datetime('now', '-3 days') ORDER BY score DESC, found_at DESC LIMIT ?", (DIGEST_SIZE,)).fetchall()
     return [(json.loads(d), sc, why, i) for i, d, sc, why in rows]
 
