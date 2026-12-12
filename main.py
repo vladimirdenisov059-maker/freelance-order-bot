@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 FL_URL = 'https://www.fl.ru/rss/all.xml'
+KWORK_URL = 'https://kwork.ru/projects'
 DEFAULT_TERMS = 'telegram;телеграм;чат-бот;чатбот;chatbot;бота;ботов;бот для;бот на;ии;искусственн;нейросет;gpt;llm;ai агент;автоматизац;n8n;python;парсинг;парсер'
 DB = os.getenv('DB_PATH', 'vacancies.sqlite3')
 
@@ -115,6 +116,34 @@ def fl_jobs(data, terms=None):
         yield {'id': 'fl:' + (item.findtext('guid') or url), 'title': title, 'description': description, 'url': url, 'source': 'FL.ru', 'category': cats}
 
 
+def kwork_jobs(data):
+    text = data.decode('utf-8', 'replace')
+    match = re.search(r'window\.stateData\s*=\s*', text)
+    if not match:
+        raise ValueError('Kwork project data unavailable')
+    payload, _ = json.JSONDecoder().raw_decode(text[match.end():])
+    wants = payload.get('wants')
+    if not isinstance(wants, list):
+        raise ValueError('Unexpected Kwork response')
+    for item in wants:
+        project_id = str(item.get('id', ''))
+        if not project_id.isdigit() or not item.get('isWantActive') or item.get('isWantArchive'):
+            continue
+        amounts = []
+        for field in ('priceLimit', 'possiblePriceLimit'):
+            try:
+                value = float(item.get(field) or 0)
+            except (TypeError, ValueError):
+                continue
+            if 0 < value < 100_000_000:
+                amounts.append(value)
+        amount = max(amounts, default=0)
+        price = f'Бюджет до {int(amount)} руб. ' if amount else ''
+        yield {'id': 'kwork:' + project_id, 'title': clean(item.get('name', '')),
+               'description': price + clean(item.get('description', '')),
+               'url': f'https://kwork.ru/projects/{project_id}/view', 'source': 'Kwork', 'category': ''}
+
+
 
 def hh_jobs():
     queries = os.getenv('SEARCH_QUERIES', 'разработчик telegram ботов;разработчик чат-ботов;автоматизация python;AI агент').split(';')
@@ -162,14 +191,14 @@ def collect(db, sources):
 
 
 def rescore_saved(db):
-    for job_id, data in db.execute("SELECT id, data FROM seen WHERE id LIKE 'fl:%' OR id LIKE 'hh:%'").fetchall():
+    for job_id, data in db.execute("SELECT id, data FROM seen WHERE id LIKE 'fl:%' OR id LIKE 'hh:%' OR id LIKE 'kwork:%'").fetchall():
         points, why = score(json.loads(data))
         db.execute('UPDATE seen SET score = ?, why = ? WHERE id = ?', (points, why, job_id))
     db.commit()
 
 
 def pick(db):
-    rows = db.execute("SELECT id, data, score, why FROM seen WHERE score IS NOT NULL AND (id LIKE 'fl:%' OR id LIKE 'hh:%') AND id NOT IN (SELECT id FROM sent) "
+    rows = db.execute("SELECT id, data, score, why FROM seen WHERE score IS NOT NULL AND (id LIKE 'fl:%' OR id LIKE 'hh:%' OR id LIKE 'kwork:%') AND id NOT IN (SELECT id FROM sent) "
                       "AND found_at >= datetime('now', '-3 days') ORDER BY score DESC, found_at DESC LIMIT ?", (DIGEST_SIZE,)).fetchall()
     return [(json.loads(d), sc, why, i) for i, d, sc, why in rows]
 
@@ -178,7 +207,7 @@ def pick(db):
 AI_URL = 'https://openrouter.ai/api/v1/chat/completions'
 AI_MODEL = 'openrouter/free'  # только бесплатные модели, без платного переключения
 PROFILE_FILE = Path(__file__).with_name('profile.md')
-AI_INSTRUCTIONS = """Ты помощник фрилансера. Тебе дан профиль исполнителя и заказ с FL.ru.
+AI_INSTRUCTIONS = """Ты помощник фрилансера. Тебе дан профиль исполнителя и заказ с фриланс-биржи. Владимир — имя исполнителя, а не заказчика: не обращайся к заказчику по этому имени, если оно прямо не указано в заказе. Название Claude не переводить и не заменять на другие слова.
 Проанализируй заказ честно: отсутствие идентичного проекта не повод автоматически отказывать. Оцени, можно ли выполнить задачу с помощью ИИ-ассистентов и проверки результата, учитывая сложность и риски. Отличай подтверждённый опыт от новых навыков и не выдумывай реализованные проекты. Не гарантируй результат и сроки до выяснения требований. Учитывай затраты на сторонние API и хостинг. Если клиент просит интеграцию Claude, уточни, какой именно доступ и API планируется использовать; не обещай, что модель можно установить на VPS или что подписка включает API. Если неясны объём, бюджет или сроки, напиши «уточнить».
 Верни ТОЛЬКО JSON с полями:
 "fit": число 0-10 — насколько заказ подходит исполнителю;
@@ -221,6 +250,12 @@ def ask_ai(job, comment=None):
             raise ValueError('empty field')
         if result['spend'].strip().casefold() == 'да' and 'https://disk.yandex.ru/d/lIRDHX13EpFSbg' not in result['reply']:
             raise ValueError('reply has no portfolio link')
+        if result['spend'].strip().casefold() == 'нет':
+            result['reply'] = 'Отклик не рекомендуется'
+        if re.search(r'(?i)\bвладимир\s*[,!]', result['reply']) and 'владимир' not in job['description'].casefold():
+            raise ValueError('reply addresses freelancer as client')
+        if re.search(r'(?i)бот-клок|модель\s+claude\s+запущена\s+на\s+vps', ' '.join(result[k] for k in ('need', 'risks', 'case', 'reply'))):
+            raise ValueError('invalid description of Claude')
         return result
     except (ValueError, KeyError, IndexError, TypeError) as exc:
         raise ValueError('Invalid AI response') from exc
@@ -351,6 +386,8 @@ def main():
             return
         fl_file = os.getenv('FL_FILE')  # проверка на сохранённой ленте
         sources = [('FL.ru', lambda: fl_jobs(Path(fl_file).read_bytes() if fl_file else fetch(FL_URL), None))]
+        if os.getenv('ENABLE_KWORK', '').lower() == 'true':
+            sources.append(('Kwork', lambda: kwork_jobs(fetch(KWORK_URL, headers={'User-Agent': 'Mozilla/5.0'}))))
         if os.getenv('ENABLE_HH', '').lower() == 'true':
             sources.append(('hh.ru', hh_jobs))
         errors, stats = collect(db, sources)
