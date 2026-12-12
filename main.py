@@ -205,7 +205,7 @@ def pick(db):
 
 # ===================== ИИ-агент откликов =====================
 AI_URL = 'https://openrouter.ai/api/v1/chat/completions'
-AI_MODEL = 'openrouter/free'  # только бесплатные модели, без платного переключения
+AI_MODEL = 'google/gemma-4-31b-it:free'  # бесплатная текстовая модель
 PROFILE_FILE = Path(__file__).with_name('profile.md')
 AI_INSTRUCTIONS = """Ты помощник фрилансера. Тебе дан профиль исполнителя и заказ с фриланс-биржи. Владимир — имя исполнителя, а не заказчика: не обращайся к заказчику по этому имени, если оно прямо не указано в заказе. Название Claude не переводить и не заменять на другие слова.
 Проанализируй заказ честно: отсутствие идентичного проекта не повод автоматически отказывать. Оцени, можно ли выполнить задачу с помощью ИИ-ассистентов и проверки результата, учитывая сложность и риски. Отличай подтверждённый опыт от новых навыков и не выдумывай реализованные проекты. Не гарантируй результат и сроки до выяснения требований. Учитывай затраты на сторонние API и хостинг. Если клиент просит интеграцию Claude, уточни, какой именно доступ и API планируется использовать; не обещай, что модель можно установить на VPS или что подписка включает API. Если неясны объём, бюджет или сроки, напиши «уточнить».
@@ -232,12 +232,14 @@ def ask_ai(job, comment=None):
     user = f"ПРОФИЛЬ:\n{PROFILE_FILE.read_text(encoding='utf-8')}\n\nЗАКАЗ:\n{job['title']}\nКатегория: {job.get('category', '')}\n{job['description'][:3000]}\nСсылка: {job['url']}"
     if comment:
         user += f"\n\nПРЕДЫДУЩИЙ ЧЕРНОВИК ОТКЛОНЁН. Замечание исполнителя: {comment}\nПерепиши с учётом замечания."
-    body = json.dumps({'model': AI_MODEL, 'temperature': 0.4, 'max_tokens': 1200,
+    body = json.dumps({'model': AI_MODEL, 'temperature': 0.4, 'max_tokens': 1800, 'reasoning': {'enabled': False},
                        'messages': [{'role': 'system', 'content': AI_INSTRUCTIONS}, {'role': 'user', 'content': user}]}).encode()
     headers = {'Authorization': 'Bearer ' + os.environ['OPENROUTER_API_KEY'].strip(), 'Content-Type': 'application/json', 'Accept': 'application/json'}
     raw = fetch(AI_URL, data=body, headers=headers).decode('utf-8', 'replace')
     try:
         content = json.loads(raw)['choices'][0]['message']['content']
+        if not isinstance(content, str):
+            raise ValueError('empty AI response')
         content = re.sub(r'^```(?:json)?\s*|\s*```$', '', content.strip())
         result = json.loads(content[content.find('{'):content.rfind('}') + 1])
         if not isinstance(result, dict) or not all(k in result for k in ('fit', 'spend', 'need', 'risks', 'price', 'days', 'case', 'reply')):
