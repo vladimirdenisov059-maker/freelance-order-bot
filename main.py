@@ -232,7 +232,7 @@ def ask_ai(job, comment=None):
     user = f"ПРОФИЛЬ:\n{PROFILE_FILE.read_text(encoding='utf-8')}\n\nЗАКАЗ:\n{job['title']}\nКатегория: {job.get('category', '')}\n{job['description'][:3000]}\nСсылка: {job['url']}"
     if comment:
         user += f"\n\nПРЕДЫДУЩИЙ ЧЕРНОВИК ОТКЛОНЁН. Замечание исполнителя: {comment}\nПерепиши с учётом замечания."
-    body = json.dumps({'model': AI_MODEL, 'temperature': 0.4,
+    body = json.dumps({'model': AI_MODEL, 'temperature': 0.4, 'max_tokens': 1200,
                        'messages': [{'role': 'system', 'content': AI_INSTRUCTIONS}, {'role': 'user', 'content': user}]}).encode()
     headers = {'Authorization': 'Bearer ' + os.environ['OPENROUTER_API_KEY'].strip(), 'Content-Type': 'application/json', 'Accept': 'application/json'}
     raw = fetch(AI_URL, data=body, headers=headers).decode('utf-8', 'replace')
