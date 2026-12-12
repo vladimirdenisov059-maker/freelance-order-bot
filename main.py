@@ -6,7 +6,7 @@ import sqlite3
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from mail_orders import mailbox_jobs
 
@@ -408,7 +408,10 @@ def main():
         errors, stats = collect(db, sources)
         rescore_saved(db)
         print(f"Новых заказов: {stats['new']}, подходят профилю: {stats['kept']}")
-        if os.getenv('DIGEST') == 'true':
+        today = (datetime.now(timezone.utc) + timedelta(hours=3)).date().isoformat()  # дата по Москве
+        if os.getenv('DIGEST') == 'true' and not dry and kv(db, 'last_digest') == today:
+            print('Подборка сегодня уже отправлена — повтор не шлём')
+        elif os.getenv('DIGEST') == 'true':
             picked = pick(db)
             text = digest_text([(j, sc, why) for j, sc, why, _ in picked])
             if dry:
@@ -418,6 +421,7 @@ def main():
                 for *_, job_id in picked:
                     db.execute('INSERT OR IGNORE INTO sent VALUES (?, ?)', (job_id, datetime.now(timezone.utc).isoformat()))
                 db.commit()
+                kv(db, 'last_digest', today)
                 if agent_on:
                     for job, *_ in picked:
                         analyse_and_send(db, job)
