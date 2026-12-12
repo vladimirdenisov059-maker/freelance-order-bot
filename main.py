@@ -57,8 +57,6 @@ def score(job):
     title = job['title'].casefold()
     if re.search(r'\bgeo[\s-]*(продвиж|оптимизац)', title):
         return None, 'продвижение в поисковых системах, не разработка ИИ'
-    if re.search(r'битрикс\s*24|bitrix\s*24', title):
-        return None, 'неподтверждённый опыт работы с Битрикс24'
     if re.search(r'монтаж\s+рилс|рилс\s*\+|smm[\s-]*специалист', title):
         return None, 'задача не относится к основным услугам'
     if 'иллюстрации' in found(text, MEDIUM) and not found(job['title'], STRONG) and not found(job['title'], MEDIUM):
@@ -181,7 +179,7 @@ AI_URL = 'https://openrouter.ai/api/v1/chat/completions'
 AI_MODEL = 'openrouter/free'  # только бесплатные модели, без платного переключения
 PROFILE_FILE = Path(__file__).with_name('profile.md')
 AI_INSTRUCTIONS = """Ты помощник фрилансера. Тебе дан профиль исполнителя и заказ с FL.ru.
-Проанализируй заказ честно, не выдумывай опыт, которого нет в профиле. Учитывай, что сайты, созданные совместно с внучками, не подтверждают опыт редизайна интернет-магазинов. Не обещай заказчику работу, которую исполнитель не делал. Если непонятны объём, бюджет или сроки, напиши «уточнить».
+Проанализируй заказ честно: отсутствие идентичного проекта не повод автоматически отказывать. Оцени, можно ли выполнить задачу с помощью ИИ-ассистентов и проверки результата, учитывая сложность и риски. Отличай подтверждённый опыт от новых навыков и не выдумывай реализованные проекты. Не гарантируй результат и сроки до выяснения требований. Учитывай затраты на сторонние API и хостинг. Если клиент просит интеграцию Claude, уточни, какой именно доступ и API планируется использовать; не обещай, что модель можно установить на VPS или что подписка включает API. Если неясны объём, бюджет или сроки, напиши «уточнить».
 Верни ТОЛЬКО JSON с полями:
 "fit": число 0-10 — насколько заказ подходит исполнителю;
 "spend": "да" или "нет" — стоит ли тратить платный отклик (их мало);
@@ -336,11 +334,20 @@ def main():
             except Exception as exc:
                 print('Updates error:', type(exc).__name__)
         if os.getenv('AGENT_TEST') == 'true':  # один разбор последнего присланного заказа
-            rescore_saved(db)
-            row = db.execute("SELECT s.data FROM seen s JOIN sent t ON s.id = t.id WHERE s.score IS NOT NULL AND s.id LIKE 'fl:%' AND julianday(t.sent_at) >= (SELECT max(julianday(sent_at)) FROM sent) - 10.0/1440 ORDER BY s.score DESC, t.sent_at DESC LIMIT 1").fetchone()
-            if not row:
-                raise SystemExit('Нет присланных заказов для теста')
-            analyse_and_send(db, json.loads(row[0]), test=True)
+            project_id = os.getenv('TEST_PROJECT_ID', '').strip()
+            if project_id:
+                if not re.fullmatch(r'\d{1,12}', project_id):
+                    raise SystemExit('Некорректный номер заказа FL.ru')
+                job = next((item for item in fl_jobs(fetch(FL_URL)) if re.match(r'^https://(?:www\.)?fl\.ru/projects/' + re.escape(project_id) + r'/', item['url'])), None)
+                if not job:
+                    raise SystemExit('Заказ не найден в актуальной ленте FL.ru')
+            else:
+                rescore_saved(db)
+                row = db.execute("SELECT s.data FROM seen s JOIN sent t ON s.id = t.id WHERE s.score IS NOT NULL AND s.id LIKE 'fl:%' AND julianday(t.sent_at) >= (SELECT max(julianday(sent_at)) FROM sent) - 10.0/1440 ORDER BY s.score DESC, t.sent_at DESC LIMIT 1").fetchone()
+                if not row:
+                    raise SystemExit('Нет присланных заказов для теста')
+                job = json.loads(row[0])
+            analyse_and_send(db, job, test=True)
             return
         fl_file = os.getenv('FL_FILE')  # проверка на сохранённой ленте
         sources = [('FL.ru', lambda: fl_jobs(Path(fl_file).read_bytes() if fl_file else fetch(FL_URL), None))]

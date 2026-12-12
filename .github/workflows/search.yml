@@ -14,6 +14,10 @@ on:
         description: Analyse the last sent order with AI and send one card
         type: boolean
         default: false
+      test_project_id:
+        description: Optional FL.ru project number for one agent test
+        type: string
+        required: false
   schedule:
     - cron: '17,47 * * * *'   # каждые 30 минут: тихо собирать и оценивать заказы
     - cron: '5 6 * * *'       # 06:05 UTC = 09:05 МСК: одна подборка до 5 заказов
@@ -43,6 +47,7 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           AGENT_TEST: ${{ inputs.agent_test }}
+          TEST_PROJECT_ID: ${{ inputs.test_project_id }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: python3 main.py
       - name: Save history
