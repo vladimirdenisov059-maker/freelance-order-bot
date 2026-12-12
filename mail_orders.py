@@ -53,7 +53,7 @@ def message_jobs(raw):
     msg = email.message_from_bytes(raw, policy=email.policy.default)
     subject = str(make_header(decode_header(msg.get('Subject', ''))))
     parts = msg.walk() if msg.is_multipart() else [msg]
-    links, texts = [], []
+    links = []
     for part in parts:
         if part.get_content_disposition() == 'attachment' or part.get_content_type() not in ('text/plain', 'text/html'):
             continue
@@ -68,7 +68,6 @@ def message_jobs(raw):
             parser.feed(content)
             links.extend(parser.links)
         else:
-            texts.append(content)
             links.extend((url, '') for url in re.findall(r'https://[^\s<>"\']+', content))
     # Generic digest subjects and labels are not reliable project descriptions.
     # Keep one project per meaningful link and never invent its contents.
@@ -81,9 +80,8 @@ def message_jobs(raw):
         title = label.strip() or subject.strip()
         if not title:
             continue
-        description = ' '.join(' '.join(texts).split())[:3000] if len(links) == 1 else ''
         yield {'id': match[0], 'source': match[1], 'url': match[2], 'title': title[:250],
-               'description': description, 'category': '', 'origin': 'mail'}
+               'description': '', 'category': '', 'origin': 'mail'}
 
 
 def mailbox_jobs(username, password):
