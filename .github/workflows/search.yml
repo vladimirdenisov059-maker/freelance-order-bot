@@ -50,6 +50,8 @@ jobs:
           TEST_PROJECT_ID: ${{ inputs.test_project_id }}
           ENABLE_KWORK: 'false'
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          MAIL_USERNAME: ${{ secrets.MAIL_USERNAME }}
+          MAIL_APP_PASSWORD: ${{ secrets.MAIL_APP_PASSWORD }}
         run: python3 main.py
       - name: Save history
         if: always()

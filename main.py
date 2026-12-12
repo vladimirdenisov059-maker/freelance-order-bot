@@ -8,6 +8,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
+from mail_orders import mailbox_jobs
 
 FL_URL = 'https://www.fl.ru/rss/all.xml'
 KWORK_URL = 'https://kwork.ru/projects'
@@ -191,14 +192,14 @@ def collect(db, sources):
 
 
 def rescore_saved(db):
-    for job_id, data in db.execute("SELECT id, data FROM seen WHERE id LIKE 'fl:%' OR id LIKE 'hh:%' OR id LIKE 'kwork:%'").fetchall():
+    for job_id, data in db.execute("SELECT id, data FROM seen WHERE id LIKE 'fl:%' OR id LIKE 'hh:%' OR id LIKE 'kwork:%' OR id LIKE 'mail-kwork:%'").fetchall():
         points, why = score(json.loads(data))
         db.execute('UPDATE seen SET score = ?, why = ? WHERE id = ?', (points, why, job_id))
     db.commit()
 
 
 def pick(db):
-    rows = db.execute("SELECT id, data, score, why FROM seen WHERE score IS NOT NULL AND (id LIKE 'fl:%' OR id LIKE 'hh:%') AND id NOT IN (SELECT id FROM sent) "
+    rows = db.execute("SELECT id, data, score, why FROM seen WHERE score IS NOT NULL AND (id LIKE 'fl:%' OR id LIKE 'hh:%' OR id LIKE 'mail-kwork:%') AND id NOT IN (SELECT id FROM sent) "
                       "AND found_at >= datetime('now', '-3 days') ORDER BY score DESC, found_at DESC LIMIT ?", (DIGEST_SIZE,)).fetchall()
     return [(json.loads(d), sc, why, i) for i, d, sc, why in rows]
 
@@ -398,6 +399,8 @@ def main():
             return
         fl_file = os.getenv('FL_FILE')  # проверка на сохранённой ленте
         sources = [('FL.ru', lambda: fl_jobs(Path(fl_file).read_bytes() if fl_file else fetch(FL_URL), None))]
+        if os.getenv('MAIL_USERNAME') and os.getenv('MAIL_APP_PASSWORD'):
+            sources.append(('Почта', lambda: mailbox_jobs(os.environ['MAIL_USERNAME'], os.environ['MAIL_APP_PASSWORD'])))
         if os.getenv('ENABLE_KWORK', '').lower() == 'true':
             sources.append(('Kwork', lambda: kwork_jobs(fetch(KWORK_URL, headers={'User-Agent': 'Mozilla/5.0'}))))
         if os.getenv('ENABLE_HH', '').lower() == 'true':
