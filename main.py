@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from mail_orders import mailbox_jobs
 from telegram_fl import parse_fl_business_message
+from telegram_user_fl import fl_telegram_jobs
 
 FL_URL = 'https://www.fl.ru/rss/all.xml'
 KWORK_URL = 'https://kwork.ru/projects'
@@ -429,6 +430,8 @@ def main():
         sources = [('FL.ru', lambda: fl_jobs(Path(fl_file).read_bytes() if fl_file else fetch(FL_URL), None))]
         if os.getenv('MAIL_USERNAME') and os.getenv('MAIL_APP_PASSWORD'):
             sources.append(('Почта', lambda: mailbox_jobs(os.environ['MAIL_USERNAME'], os.environ['MAIL_APP_PASSWORD'])))
+        if os.getenv('FL_TELEGRAM_ENABLED') == 'true':
+            sources.append(('FL.ru Telegram', fl_telegram_jobs))
         if os.getenv('ENABLE_KWORK', '').lower() == 'true':
             sources.append(('Kwork', lambda: kwork_jobs(fetch(KWORK_URL, headers={'User-Agent': 'Mozilla/5.0'}))))
         if os.getenv('ENABLE_HH', '').lower() == 'true':

@@ -40,6 +40,9 @@ jobs:
           key: sent-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             sent-
+      - name: Install optional Telegram client
+        if: ${{ vars.FL_TELEGRAM_ENABLED == 'true' }}
+        run: python3 -m pip install 'telethon==1.45.0'
       - name: Collect, score and (once a day) send digest
         env:
           TEST_TELEGRAM: ${{ inputs.test_telegram }}
@@ -52,6 +55,10 @@ jobs:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           MAIL_USERNAME: ${{ secrets.MAIL_USERNAME }}
           MAIL_APP_PASSWORD: ${{ secrets.MAIL_APP_PASSWORD }}
+          FL_TELEGRAM_ENABLED: ${{ vars.FL_TELEGRAM_ENABLED }}
+          TG_USER_API_ID: ${{ secrets.TG_USER_API_ID }}
+          TG_USER_API_HASH: ${{ secrets.TG_USER_API_HASH }}
+          TG_USER_SESSION: ${{ secrets.TG_USER_SESSION }}
         run: python3 main.py
       - name: Save history
         if: always()
