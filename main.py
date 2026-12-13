@@ -9,6 +9,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from mail_orders import mailbox_jobs
+from telegram_fl import parse_fl_business_message
 
 FL_URL = 'https://www.fl.ru/rss/all.xml'
 KWORK_URL = 'https://kwork.ru/projects'
@@ -192,16 +193,32 @@ def collect(db, sources):
 
 
 def rescore_saved(db):
-    for job_id, data in db.execute("SELECT id, data FROM seen WHERE id LIKE 'fl:%' OR id LIKE 'hh:%' OR id LIKE 'kwork:%' OR id LIKE 'mail-kwork:%'").fetchall():
+    for job_id, data in db.execute("SELECT id, data FROM seen WHERE id LIKE 'fl:%' OR id LIKE 'hh:%' OR id LIKE 'kwork:%' OR id LIKE 'mail-kwork:%' OR id LIKE 'tg-fl:%'").fetchall():
         points, why = score(json.loads(data))
         db.execute('UPDATE seen SET score = ?, why = ? WHERE id = ?', (points, why, job_id))
     db.commit()
 
 
 def pick(db):
-    rows = db.execute("SELECT id, data, score, why FROM seen WHERE score IS NOT NULL AND (id LIKE 'fl:%' OR id LIKE 'hh:%' OR id LIKE 'mail-kwork:%') AND id NOT IN (SELECT id FROM sent) "
-                      "AND found_at >= datetime('now', '-3 days') ORDER BY score DESC, found_at DESC LIMIT ?", (DIGEST_SIZE,)).fetchall()
-    return [(json.loads(d), sc, why, i) for i, d, sc, why in rows]
+    rows = db.execute("SELECT id, data, score, why FROM seen WHERE score IS NOT NULL AND (id LIKE 'fl:%' OR id LIKE 'hh:%' OR id LIKE 'mail-kwork:%' OR id LIKE 'tg-fl:%') AND id NOT IN (SELECT id FROM sent) "
+                      "AND found_at >= datetime('now', '-3 days') ORDER BY score DESC, found_at DESC LIMIT 100").fetchall()
+    already = set()
+    for (data,) in db.execute("SELECT seen.data FROM seen JOIN sent ON seen.id = sent.id"):
+        match = re.match(r'^https://(?:www\.)?fl\.ru/projects/(\d+)(?:/|$)', json.loads(data).get('url', ''))
+        if match:
+            already.add(match.group(1))
+    result = []
+    for job_id, data, points, why in rows:
+        job = json.loads(data)
+        match = re.match(r'^https://(?:www\.)?fl\.ru/projects/(\d+)(?:/|$)', job.get('url', ''))
+        if match and match.group(1) in already:
+            continue
+        if match:
+            already.add(match.group(1))
+        result.append((job, points, why, job_id))
+        if len(result) == DIGEST_SIZE:
+            break
+    return result
 
 
 # ===================== ИИ-агент откликов =====================
@@ -326,8 +343,19 @@ def handle_updates(db):
     offset = int(kv(db, 'offset') or 0)
     for upd in tg('getUpdates', offset=offset, timeout=0):
         kv(db, 'offset', upd['update_id'] + 1)
+        business = upd.get('business_message')
+        if business and os.getenv('ENABLE_TG_FL') == 'true':
+            connection_id = business.get('business_connection_id')
+            connection = tg('getBusinessConnection', business_connection_id=connection_id) if connection_id else {}
+            owner = str((connection.get('user') or {}).get('id', ''))
+            job = parse_fl_business_message(business) if connection.get('is_enabled') and owner == chat else None
+            if job and not db.execute('SELECT 1 FROM seen WHERE id = ?', (job['id'],)).fetchone():
+                points, why = score(job)
+                db.execute('INSERT INTO seen VALUES (?, ?, ?, ?, ?)',
+                           (job['id'], json.dumps(job, ensure_ascii=False), points, why, datetime.now(timezone.utc).isoformat()))
+                db.commit()
         cb, msg = upd.get('callback_query'), upd.get('message')
-        if cb and str(cb['message']['chat']['id']) == chat:
+        if os.getenv('AGENT', 'false') == 'true' and cb and str(cb['message']['chat']['id']) == chat:
             tg('answerCallbackQuery', callback_query_id=cb['id'])
             action, key = cb['data'].split(':')
             row = db.execute('SELECT job, ai FROM drafts WHERE key = ?', (int(key),)).fetchone()
@@ -350,7 +378,7 @@ def handle_updates(db):
                 db.execute("UPDATE drafts SET status = 'won' WHERE key = ?", (int(key),))
                 tg('sendMessage', chat_id=chat, text=f'🏆 #{key} — в работе. Для выполнения откройте Codex или Claude Code и скажите: «выполняем заказ #{key}».')
             db.commit()
-        elif msg and str(msg['chat']['id']) == chat and msg.get('text') and not msg['text'].startswith('/'):
+        elif os.getenv('AGENT', 'false') == 'true' and msg and str(msg['chat']['id']) == chat and msg.get('text') and not msg['text'].startswith('/'):
             key = kv(db, 'edit_key')
             if key and key != '0':
                 kv(db, 'edit_key', '0')
@@ -372,7 +400,7 @@ def main():
         db.execute('CREATE TABLE IF NOT EXISTS drafts (key INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT, job TEXT, ai TEXT, status TEXT, updated TEXT)')
         db.execute('CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT)')
         agent_on = not dry and os.getenv('AGENT', 'false') == 'true'
-        if agent_on:
+        if agent_on or os.getenv('ENABLE_TG_FL') == 'true':
             try:
                 handle_updates(db)
             except Exception as exc:
