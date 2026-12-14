@@ -32,6 +32,10 @@ class Checks(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.ask(reply='Цена 3000–5000 ₽')
 
+    def test_claude_local_model_is_not_offered(self):
+        with self.assertRaises(ValueError):
+            self.ask(reply='Подключим Claude как локальную модель')
+
     def test_valid(self):
         self.assertIn('disk.yandex.ru', self.ask()['reply'])
 
