@@ -211,21 +211,49 @@ def pick(db):
 
 # ===================== ИИ-агент откликов =====================
 AI_URL = 'https://openrouter.ai/api/v1/chat/completions'
-AI_MODEL = 'nvidia/nemotron-3.5-lightning:free'  # бесплатная текстовая модель
+AI_MODEL = os.getenv('AI_MODEL', 'nvidia/nemotron-3.5-lightning:free')  # бесплатная текстовая модель OpenRouter
 PROFILE_FILE = Path(__file__).with_name('profile.md')
-AI_INSTRUCTIONS = """Ты помощник фрилансера. Тебе дан профиль исполнителя и заказ с фриланс-биржи. Владимир — имя исполнителя, а не заказчика: не обращайся к заказчику по этому имени, если оно прямо не указано в заказе. Название Claude не переводить и не заменять на другие слова.
-Проанализируй заказ честно: отсутствие идентичного проекта не повод автоматически отказывать. Оцени, можно ли выполнить задачу с помощью ИИ-ассистентов и проверки результата, учитывая сложность и риски. Отличай подтверждённый опыт от новых навыков и не выдумывай реализованные проекты. Не гарантируй результат и сроки до выяснения требований. Учитывай затраты на сторонние API и хостинг. Если клиент просит интеграцию Claude, уточни, какой именно доступ и API планируется использовать; не обещай, что модель можно установить на VPS или что подписка включает API. Если неясны объём, бюджет или сроки, напиши «уточнить».
-Не называй отсутствующий идентичный кейс причиной отказа: сопоставляй задачу со смежными навыками из профиля и возможностью сделать проверяемый эскиз. Обложка книги по психологии — это графическая задача; тематика книги не является визуальным стилем. Уточни формат, авторские материалы и требования типографии, а не придумывай их. Для сложного бота оценивай объём и имеющиеся подтверждённые навыки, учитывай неизвестные условия как вопросы, а не как факты или автоматические причины отказа. «Риски: нет» не подходит, если важные требования или объём неизвестны. Если рекомендуешь отклик, обязательно составь содержательный черновик; не подменяй его фразой об отказе.
-Минимальный бюджет исполнителя — 5000 рублей за проект. Не предлагай цену ниже 5000 рублей и не называй диапазон с нижней границей ниже 5000 рублей. Если заказчик не указал бюджет, спроси его; не придумывай тип бизнеса, цели и другие подробности. Семейные сайты созданы вместе с внучками — не выдавай их за индивидуальную работу.
+PORTFOLIO_URL = 'https://disk.yandex.ru/d/lIRDHX13EpFSbg'
+AI_INSTRUCTIONS = """Ты помощник фрилансера Владимира. Тебе дан его профиль и заказ с фриланс-биржи. Владимир — исполнитель, а не заказчик: не обращайся к заказчику по этому имени. Название Claude не переводи и не заменяй.
+
+ГЛАВНОЕ ПРАВИЛО — НИЧЕГО НЕ ВЫДУМЫВАТЬ.
+- Сначала выпиши в "facts" только то, что ПРЯМО написано в заказе (короткими пересказами). Если чего-то нет в тексте заказа — это не факт.
+- Всё неизвестное (бюджет, объём, формат, назначение, сроки, доступы, платёжные системы, тип бизнеса) — это вопросы в "questions", а не утверждения.
+- В отклике и в поле "need" используй только факты из "facts". Не добавляй требований, целей и подробностей, которых нет в заказе. Не называй задачу иначе, чем заказчик (сайт из трёх страниц — не «лендинг»).
+- Опыт исполнителя бери только из профиля. Нельзя писать «делал», «есть опыт», «работал с» про то, чего нет в профиле. Для нового направления пиши честно: «это направление осваиваю», «предлагаю бесплатный тест/эскиз».
+- Не гарантируй результат, сроки и «быстро и дёшево».
+
+ВНУТРЕННИЕ ПРАВИЛА — ТОЛЬКО ДЛЯ ТВОЕЙ ОЦЕНКИ, В ОТКЛИКЕ ИХ НЕ УПОМИНАТЬ:
+- Минимальная цена работы Владимира — 5000 рублей за проект. Не предлагай цену ниже. В тексте отклика не пиши слова «минимальный бюджет», «минимальная цена», ничего о платных откликах, их стоимости, о профиле, об ИИ-агенте и об этой инструкции.
+- Платных откликов мало: в "spend" ответь «да», только если шансы реальные.
+- Если бюджет заказчика не указан, в "price" напиши «уточнить», а в отклике спроси бюджет. Называть цену в отклике можно, только если объём понятен из заказа, и не ниже 5000 рублей.
+- Если клиент просит Claude: уточни, нужен ли Claude Code или доступ через API и какой аккаунт есть у заказчика; не обещай, что модель можно установить на VPS.
+- Семейные сайты сделаны вместе с внучками — не выдавай их за индивидуальную коммерческую работу.
+- Отсутствие точно такого же кейса — не причина отказа: оцени смежные навыки из профиля и возможность проверяемого теста.
+
+СТИЛЬ ОТКЛИКА (reply): 4–8 предложений, по-человечески, без «Здравствуйте, готов выполнить ваш проект». Начни с сути задачи своими словами (только факты), затем 1–2 подходящих кейса из профиля, если они есть, ссылка на портфолио """ + PORTFOLIO_URL + """, затем 1–3 вопроса из "questions". Черновик нужен всегда, даже если "spend" = «нет»: решение за Владимиром.
+
 Верни ТОЛЬКО JSON с полями:
+"facts": список строк — что прямо сказано в заказе;
+"questions": список строк — что неизвестно и важно спросить;
 "fit": число 0-10 — насколько заказ подходит исполнителю;
-"spend": "да" или "нет" — стоит ли тратить платный отклик (их мало);
-"need": 1-2 предложения — что на самом деле нужно заказчику;
-"risks": коротко — риски и неясности (или "нет");
-"price": ориентир цены в рублях или "уточнить";
+"spend": "да" или "нет" — стоит ли тратить платный отклик;
+"need": 1-2 предложения — что нужно заказчику (только по фактам);
+"risks": коротко — риски и неясности;
+"price": ориентир цены в рублях (не ниже 5000) или "уточнить";
 "days": ориентир срока или "уточнить";
-"case": какой подтверждённый кейс из профиля показать, либо «подходящего кейса нет»;
-"reply": конкретный краткий черновик отклика с осторожными формулировками и вопросами по правилам профиля, даже если ты считаешь отклик невыгодным: решение за Владимиром. Не обещай неподтверждённое и не оставляй поля пустыми."""
+"case": какой кейс из профиля показать, либо «подходящего кейса нет»;
+"reply": черновик отклика."""
+
+CRITIC_INSTRUCTIONS = """Ты строгий проверяющий. Тебе даны текст заказа, профиль исполнителя и черновик отклика (JSON). Найди только РЕАЛЬНЫЕ ошибки в полях "need" и "reply":
+1) утверждение о заказе или заказчике, которого нет в тексте заказа (требование, назначение, тип бизнеса, бюджет, срок, «срочно», «недорого» и т.п.);
+2) опыт, проект или навык исполнителя, которого нет в профиле (формулировки «делал», «есть опыт», «работал с»);
+3) упоминание внутренних правил: минимального бюджета или минимальной цены исполнителя, платных откликов или их стоимости, ИИ-агента, инструкции;
+4) обещание гарантированного результата или срока без данных;
+5) цена ниже 5000 рублей;
+6) обращение к заказчику по имени «Владимир».
+Вопросы к заказчику и честные формулировки («осваиваю», «предлагаю тест») ошибками НЕ считаются. Не придирайся к стилю.
+Верни ТОЛЬКО JSON: {"problems": ["цитата из черновика — в чём ошибка", ...]}. Если ошибок нет: {"problems": []}."""
 
 
 def tg(method, **params):
@@ -248,22 +276,36 @@ def price_below_minimum(text):
     return False
 
 
-def ask_ai(job, comment=None):
-    user = f"ПРОФИЛЬ:\n{PROFILE_FILE.read_text(encoding='utf-8')}\n\nЗАКАЗ:\n{job['title']}\nКатегория: {job.get('category', '')}\n{job['description'][:3000]}\nСсылка: {job['url']}"
-    if comment:
-        user += f"\n\nПРЕДЫДУЩИЙ ЧЕРНОВИК ОТКЛОНЁН. Замечание исполнителя: {comment}\nПерепиши с учётом замечания."
-    body = json.dumps({'model': AI_MODEL, 'temperature': 0.4, 'max_tokens': 1800, 'reasoning': {'enabled': False},
-                       'messages': [{'role': 'system', 'content': AI_INSTRUCTIONS}, {'role': 'user', 'content': user}]}).encode()
+LEAK_RE = re.compile(r'(?i)минимальн\w*\s+(?:бюджет|цен|стоимост|отклик)|(?:платн|оплачен)\w*\s+отклик|стоимост\w*\s+отклик|ии-агент|по\s+моему\s+профилю')
+
+
+def job_text(job):
+    return f"{job['title']}\nКатегория: {job.get('category', '')}\n{job['description'][:3000]}\nСсылка: {job['url']}"
+
+
+def ai_call(system, user, model=None, temperature=0.4):
+    body = json.dumps({'model': model or AI_MODEL, 'temperature': temperature, 'max_tokens': 2200, 'reasoning': {'enabled': False},
+                       'messages': [{'role': 'system', 'content': system}, {'role': 'user', 'content': user}]}).encode()
     headers = {'Authorization': 'Bearer ' + os.environ['OPENROUTER_API_KEY'].strip(), 'Content-Type': 'application/json', 'Accept': 'application/json'}
     raw = fetch(AI_URL, data=body, headers=headers).decode('utf-8', 'replace')
+    content = json.loads(raw)['choices'][0]['message']['content']
+    if not isinstance(content, str):
+        raise ValueError('empty AI response')
+    content = re.sub(r'^```(?:json)?\s*|\s*```$', '', content.strip())
+    return json.loads(content[content.find('{'):content.rfind('}') + 1])
+
+
+def draft_ai(job, comment=None, model=None):
+    user = f"ПРОФИЛЬ:\n{PROFILE_FILE.read_text(encoding='utf-8')}\n\nЗАКАЗ:\n{job_text(job)}"
+    if comment:
+        user += f"\n\nПРЕДЫДУЩИЙ ЧЕРНОВИК ОТКЛОНЁН. Замечания: {comment}\nПерепиши с учётом замечаний."
     try:
-        content = json.loads(raw)['choices'][0]['message']['content']
-        if not isinstance(content, str):
-            raise ValueError('empty AI response')
-        content = re.sub(r'^```(?:json)?\s*|\s*```$', '', content.strip())
-        result = json.loads(content[content.find('{'):content.rfind('}') + 1])
+        result = ai_call(AI_INSTRUCTIONS, user, model)
         if not isinstance(result, dict) or not all(k in result for k in ('fit', 'spend', 'need', 'risks', 'price', 'days', 'case', 'reply')):
             raise ValueError('incomplete AI response')
+        for k in ('facts', 'questions'):
+            value = result.get(k) or []
+            result[k] = [str(v) for v in value] if isinstance(value, list) else [str(value)]
         if isinstance(result['fit'], str) and result['fit'].strip().isdigit():
             result['fit'] = int(result['fit'].strip())
         if not isinstance(result['fit'], (int, float)) or isinstance(result['fit'], bool) or not 0 <= result['fit'] <= 10:
@@ -275,12 +317,14 @@ def ask_ai(job, comment=None):
         if re.search(r'отклик\s+не\s+рекомендуется', result['reply'], re.I):
             raise ValueError('contradictory recommendation')
         price_text = result['price'].strip()
-        if re.fullmatch(r'\d[\d\s\u00a0]*(?:[–—-]\s*\d[\d\s\u00a0]*)?', price_text):
+        if re.fullmatch(r'\d[\d\s ]*(?:[–—-]\s*\d[\d\s ]*)?', price_text):
             price_text += ' ₽'
         if price_below_minimum(price_text) or price_below_minimum(result['reply']):
             raise ValueError('price below minimum')
-        if 'https://disk.yandex.ru/d/lIRDHX13EpFSbg' not in result['reply']:
-            result['reply'] += '\nПортфолио: https://disk.yandex.ru/d/lIRDHX13EpFSbg'
+        if LEAK_RE.search(result['reply']):
+            raise ValueError('internal rule leak')
+        if PORTFOLIO_URL not in result['reply']:
+            result['reply'] += '\nПортфолио: ' + PORTFOLIO_URL
         if re.search(r'(?i)\bвладимир\s*[,!]', result['reply']) and 'владимир' not in job['description'].casefold():
             raise ValueError('reply addresses freelancer as client')
         if re.search(r'(?i)бот-клок|модель\s+claude\s+запущена\s+на\s+vps', ' '.join(result[k] for k in ('need', 'risks', 'case', 'reply'))):
@@ -292,6 +336,31 @@ def ask_ai(job, comment=None):
         raise ValueError('Invalid AI response') from exc
 
 
+def critic_ai(job, result, model=None):
+    """Вторая модель-проверяющий: ищет выдуманные факты, чужой опыт и утечку внутренних правил."""
+    draft = {k: result.get(k) for k in ('need', 'price', 'days', 'reply')}
+    user = (f"ЗАКАЗ:\n{job_text(job)}\n\nПРОФИЛЬ ИСПОЛНИТЕЛЯ:\n{PROFILE_FILE.read_text(encoding='utf-8')}\n\n"
+            f"ЧЕРНОВИК:\n{json.dumps(draft, ensure_ascii=False)}")
+    try:
+        problems = ai_call(CRITIC_INSTRUCTIONS, user, model, temperature=0).get('problems', [])
+    except Exception as exc:
+        print('AI critic error:', type(exc).__name__)
+        return None
+    return [str(p) for p in problems if str(p).strip()] if isinstance(problems, list) else None
+
+
+def ask_ai(job, comment=None, model=None):
+    result = draft_ai(job, comment, model)
+    problems = critic_ai(job, result, model)
+    if problems:
+        print(f'AI critic: замечаний {len(problems)}, переписываю')
+        fix = 'Проверка нашла ошибки, исправь их и больше ничего не выдумывай:\n- ' + '\n- '.join(problems)
+        result = draft_ai(job, '\n'.join(filter(None, (comment, fix))), model)
+        problems = critic_ai(job, result, model)
+    result['check'] = problems if problems is not None else ['автоматическая проверка не выполнена — прочитайте внимательно']
+    return result
+
+
 def card_text(key, job, ai):
     e = html.escape
     if not ai:
@@ -300,7 +369,8 @@ def card_text(key, job, ai):
             f"Подходит: <b>{e(str(ai.get('fit', '?')))}/10</b> · тратить отклик: <b>{e(str(ai.get('spend', '?')))}</b>\n"
             f"Суть: {e(str(ai.get('need', '')))}\nРиски: {e(str(ai.get('risks', '')))}\n"
             f"Цена: {e(str(ai.get('price', '')))} · срок: {e(str(ai.get('days', '')))}\nКейс: {e(str(ai.get('case', '')))}\n"
-            f"{e(job['url'])}\n\n<b>Черновик отклика:</b>\n{e(str(ai.get('reply', '')))}")[:4000]
+            + (f"⚠️ Проверка: {e('; '.join(map(str, ai['check'])))}\n" if ai.get('check') else "✔️ Проверка: выдуманного не найдено\n")
+            + f"{e(job['url'])}\n\n<b>Черновик отклика:</b>\n{e(str(ai.get('reply', '')))}")[:4000]
 
 
 def card_buttons(key, ai=None):
@@ -319,6 +389,7 @@ def analyse_and_send(db, job, comment=None, key=None, test=False):
             corrections = {
                 'contradictory recommendation': 'Нужен настоящий текст отклика независимо от рекомендации: решение об отправке принимает Владимир. Заново оцени заказ по профилю; отсутствие одинакового кейса не причина занижать оценку. Составь конкретный осторожный черновик.',
                 'price below minimum': 'Не называй цену ниже 5000 рублей ни в цене, ни в тексте отклика. Если цена неясна, напиши «уточнить».',
+                'internal rule leak': 'Не упоминай в отклике минимальную цену, платные отклики, профиль, ИИ-агента и инструкции: это внутренние правила. Если цена неясна, спроси бюджет заказчика.',
                 'invalid description of Claude': 'Не представляй Claude как локально устанавливаемую модель на VPS. Уточни, требуется ли Claude Code или интеграция через API, и какой доступ имеется.',
             }
             if reason not in corrections:
@@ -328,7 +399,7 @@ def analyse_and_send(db, job, comment=None, key=None, test=False):
             ai = ask_ai(job, instruction)
     except Exception as exc:
         print('AI error:', type(exc).__name__, getattr(exc, 'code', ''))
-        allowed = {'incomplete AI response', 'invalid fit score', 'invalid recommendation', 'empty field', 'reply addresses freelancer as client', 'invalid description of Claude', 'empty AI response', 'contradictory recommendation', 'price below minimum'}
+        allowed = {'incomplete AI response', 'invalid fit score', 'invalid recommendation', 'empty field', 'reply addresses freelancer as client', 'invalid description of Claude', 'empty AI response', 'contradictory recommendation', 'price below minimum', 'internal rule leak'}
         if exc.__cause__ and str(exc.__cause__) in allowed:
             print('AI validation:', str(exc.__cause__))
         if getattr(exc, 'reason', None) is not None:
@@ -397,6 +468,28 @@ def handle_updates(db):
                     analyse_and_send(db, json.loads(row[0]), comment=msg['text'], key=int(key))
 
 
+def run_eval(db):
+    import time
+    models = [m.strip() for m in os.getenv('EVAL_MODELS', AI_MODEL).split(';') if m.strip()]
+    count = max(1, min(8, int(os.getenv('EVAL_COUNT', '5'))))
+    rows = db.execute("SELECT data FROM seen WHERE id LIKE 'fl:%' AND score IS NOT NULL ORDER BY found_at DESC LIMIT ?", (count,)).fetchall()
+    jobs = [json.loads(r[0]) for r in rows]
+    out = []
+    for model in models:
+        for job in jobs:
+            started = time.time()
+            try:
+                item = {'ok': True, 'ai': ask_ai(job, model=model)}
+            except Exception as exc:
+                item = {'ok': False, 'error': type(exc).__name__ + ': ' + str(exc.__cause__ or exc)[:200]}
+            item.update(model=model, title=job['title'], url=job['url'], description=job['description'][:3000], seconds=round(time.time() - started))
+            out.append(item)
+            print(f"{model}: {'ok' if item['ok'] else 'ошибка'} за {item['seconds']} с")
+            time.sleep(4)
+    Path(os.getenv('EVAL_OUT', 'eval.json')).write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding='utf-8')
+    print(f'Оценка: {len(jobs)} заказов x {len(models)} моделей; результат в артефакте')
+
+
 def main():
     dry = os.getenv('DRY_RUN') == 'true'
     if not dry and (not os.getenv('TELEGRAM_BOT_TOKEN') or not os.getenv('TELEGRAM_CHAT_ID')):
@@ -415,6 +508,9 @@ def main():
                 handle_updates(db)
             except Exception as exc:
                 print('Updates error:', type(exc).__name__)
+        if os.getenv('AGENT_EVAL') == 'true':  # сравнение моделей без Telegram: результат в файл-артефакт
+            run_eval(db)
+            return
         if os.getenv('AGENT_TEST') == 'true':  # один разбор последнего присланного заказа
             project_id = os.getenv('TEST_PROJECT_ID', '').strip()
             if project_id:

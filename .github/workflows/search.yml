@@ -14,6 +14,14 @@ on:
         description: Analyse the last sent order with AI and send one card
         type: boolean
         default: false
+      agent_eval:
+        description: Compare AI models on saved orders (no Telegram, result as artifact)
+        type: boolean
+        default: false
+      eval_models:
+        description: Models for agent_eval, separated by ;
+        type: string
+        required: false
       test_project_id:
         description: Optional FL.ru project number for one agent test
         type: string
@@ -48,11 +56,20 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           AGENT_TEST: ${{ inputs.agent_test }}
           TEST_PROJECT_ID: ${{ inputs.test_project_id }}
+          AGENT_EVAL: ${{ inputs.agent_eval }}
+          EVAL_MODELS: ${{ inputs.eval_models }}
           ENABLE_KWORK: 'false'
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           MAIL_USERNAME: ${{ secrets.MAIL_USERNAME }}
           MAIL_APP_PASSWORD: ${{ secrets.MAIL_APP_PASSWORD }}
         run: python3 main.py
+      - name: Upload AI evaluation
+        if: ${{ inputs.agent_eval }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-eval
+          path: eval.json
+          retention-days: 1
       - name: Save history
         if: always()
         uses: actions/cache/save@v4
