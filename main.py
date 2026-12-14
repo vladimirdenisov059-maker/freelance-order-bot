@@ -309,7 +309,19 @@ def card_buttons(key, ai=None):
 
 def analyse_and_send(db, job, comment=None, key=None, test=False):
     try:
-        ai = ask_ai(job, comment)
+        try:
+            ai = ask_ai(job, comment)
+        except ValueError as exc:
+            reason = str(exc.__cause__) if exc.__cause__ else ''
+            corrections = {
+                'contradictory recommendation': 'Рекомендация «да» требует настоящего текста отклика; не пиши «Отклик не рекомендуется». Если работа не подходит, укажи «нет».',
+                'price below minimum': 'Не называй цену ниже 5000 рублей ни в цене, ни в тексте отклика. Если цена неясна, напиши «уточнить».',
+            }
+            if reason not in corrections:
+                raise
+            instruction = '\n'.join(filter(None, (comment, corrections[reason])))
+            print('AI: повторная проверка ответа')
+            ai = ask_ai(job, instruction)
     except Exception as exc:
         print('AI error:', type(exc).__name__, getattr(exc, 'code', ''))
         allowed = {'incomplete AI response', 'invalid fit score', 'invalid recommendation', 'empty field', 'reply addresses freelancer as client', 'invalid description of Claude', 'empty AI response', 'contradictory recommendation', 'price below minimum'}
