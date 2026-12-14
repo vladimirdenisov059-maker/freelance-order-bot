@@ -3,6 +3,7 @@ import json
 import os
 import re
 import sqlite3
+import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -89,10 +90,10 @@ def score(job):
     return points, f'{reasons} · {money}'
 
 
-def fetch(url, data=None, headers=None):
+def fetch(url, data=None, headers=None, timeout=30):
     req = urllib.request.Request(url, data=data, headers=headers or {'User-Agent': 'VacancyFinder/1.0'})
     context = None
-    with urllib.request.urlopen(req, timeout=30, context=context) as response:
+    with urllib.request.urlopen(req, timeout=timeout, context=context) as response:
         return response.read(2_000_000)
 
 
@@ -211,7 +212,8 @@ def pick(db):
 
 # ===================== ИИ-агент откликов =====================
 AI_URL = 'https://openrouter.ai/api/v1/chat/completions'
-AI_MODEL = os.getenv('AI_MODEL', 'nvidia/nemotron-3.5-lightning:free')  # бесплатная текстовая модель OpenRouter
+AI_MODEL = os.getenv('AI_MODEL', 'nvidia/nemotron-3-ultra-550b-a55b:free')  # бесплатная модель OpenRouter, лучшая по сравнению 14.12
+AI_FALLBACK = os.getenv('AI_FALLBACK', 'nvidia/nemotron-3.5-lightning:free')  # запасная при сбое основной
 PROFILE_FILE = Path(__file__).with_name('profile.md')
 PORTFOLIO_URL = 'https://disk.yandex.ru/d/lIRDHX13EpFSbg'
 AI_INSTRUCTIONS = """Ты помощник фрилансера Владимира. Тебе дан его профиль и заказ с фриланс-биржи. Владимир — исполнитель, а не заказчик: не обращайся к заказчику по этому имени. Название Claude не переводи и не заменяй.
@@ -220,7 +222,9 @@ AI_INSTRUCTIONS = """Ты помощник фрилансера Владимир
 - Сначала выпиши в "facts" только то, что ПРЯМО написано в заказе (короткими пересказами). Если чего-то нет в тексте заказа — это не факт.
 - Всё неизвестное (бюджет, объём, формат, назначение, сроки, доступы, платёжные системы, тип бизнеса) — это вопросы в "questions", а не утверждения.
 - В отклике и в поле "need" используй только факты из "facts". Не добавляй требований, целей и подробностей, которых нет в заказе. Не называй задачу иначе, чем заказчик (сайт из трёх страниц — не «лендинг»).
-- Опыт исполнителя бери только из профиля. Нельзя писать «делал», «есть опыт», «работал с» про то, чего нет в профиле. Для нового направления пиши честно: «это направление осваиваю», «предлагаю бесплатный тест/эскиз».
+- Опыт исполнителя бери только из профиля исполнителя. Нельзя писать «делал», «есть опыт», «работал с» про то, чего нет в профиле. Для нового направления пиши честно: «это направление осваиваю», «могу сделать небольшой тестовый фрагмент». Бесплатную работу не обещай.
+- Пиши от первого лица исполнителя, обращаясь к заказчику. Не пересказывай заказ от лица заказчика («перехожу», «нам нужно»).
+- Не упоминай слово «профиль» и номера кейсов: заказчик их не видит. Называй кейс словами («делал Telegram-бота-переводчика на 30+ языков»).
 - Не гарантируй результат, сроки и «быстро и дёшево».
 
 ВНУТРЕННИЕ ПРАВИЛА — ТОЛЬКО ДЛЯ ТВОЕЙ ОЦЕНКИ, В ОТКЛИКЕ ИХ НЕ УПОМИНАТЬ:
@@ -248,10 +252,12 @@ AI_INSTRUCTIONS = """Ты помощник фрилансера Владимир
 CRITIC_INSTRUCTIONS = """Ты строгий проверяющий. Тебе даны текст заказа, профиль исполнителя и черновик отклика (JSON). Найди только РЕАЛЬНЫЕ ошибки в полях "need" и "reply":
 1) утверждение о заказе или заказчике, которого нет в тексте заказа (требование, назначение, тип бизнеса, бюджет, срок, «срочно», «недорого» и т.п.);
 2) опыт, проект или навык исполнителя, которого нет в профиле (формулировки «делал», «есть опыт», «работал с»);
-3) упоминание внутренних правил: минимального бюджета или минимальной цены исполнителя, платных откликов или их стоимости, ИИ-агента, инструкции;
+3) упоминание внутренних правил и внутренней кухни: минимального бюджета или минимальной цены исполнителя, платных откликов или их стоимости, ИИ-агента, инструкции, слова «профиль», номеров кейсов;
+7) отклик написан от лица заказчика, а не исполнителя;
+8) обещание бесплатной работы.
 4) обещание гарантированного результата или срока без данных;
 5) цена ниже 5000 рублей;
-6) обращение к заказчику по имени «Владимир».
+6) обращение к заказчику по имени «Владимир»;
 Вопросы к заказчику и честные формулировки («осваиваю», «предлагаю тест») ошибками НЕ считаются. Не придирайся к стилю.
 Верни ТОЛЬКО JSON: {"problems": ["цитата из черновика — в чём ошибка", ...]}. Если ошибок нет: {"problems": []}."""
 
@@ -276,7 +282,7 @@ def price_below_minimum(text):
     return False
 
 
-LEAK_RE = re.compile(r'(?i)минимальн\w*\s+(?:бюджет|цен|стоимост|отклик)|(?:платн|оплачен)\w*\s+отклик|стоимост\w*\s+отклик|ии-агент|по\s+моему\s+профилю')
+LEAK_RE = re.compile(r'(?i)минимальн\w*\s+(?:бюджет|цен|стоимост|отклик)|(?:платн|оплачен)\w*\s+отклик|стоимост\w*\s+отклик|ии-агент|\bв\s+(?:моём\s+|моем\s+)?профиле|по\s+моему\s+профилю|кейс\w*\s*(?:№\s*)?\d')
 
 
 def job_text(job):
@@ -284,11 +290,24 @@ def job_text(job):
 
 
 def ai_call(system, user, model=None, temperature=0.4):
-    body = json.dumps({'model': model or AI_MODEL, 'temperature': temperature, 'max_tokens': 2200, 'reasoning': {'enabled': False},
-                       'messages': [{'role': 'system', 'content': system}, {'role': 'user', 'content': user}]}).encode()
+    models = [model] if model else [AI_MODEL] + [m for m in [AI_FALLBACK] if m and m != AI_MODEL]
     headers = {'Authorization': 'Bearer ' + os.environ['OPENROUTER_API_KEY'].strip(), 'Content-Type': 'application/json', 'Accept': 'application/json'}
-    raw = fetch(AI_URL, data=body, headers=headers).decode('utf-8', 'replace')
-    content = json.loads(raw)['choices'][0]['message']['content']
+    for i, name in enumerate(models):
+        body = json.dumps({'model': name, 'temperature': temperature, 'max_tokens': 2200, 'reasoning': {'enabled': False},
+                           'messages': [{'role': 'system', 'content': system}, {'role': 'user', 'content': user}]}).encode()
+        try:
+            raw = fetch(AI_URL, data=body, headers=headers, timeout=120).decode('utf-8', 'replace')
+            content = json.loads(raw)['choices'][0]['message']['content']
+            break
+        except urllib.error.HTTPError as exc:
+            detail = exc.read(300).decode('utf-8', 'replace') if exc.fp else ''
+            print(f'AI HTTP {exc.code} ({name}): {detail}')
+            if i == len(models) - 1:
+                raise
+        except (urllib.error.URLError, TimeoutError, KeyError, IndexError) as exc:
+            print(f'AI failure ({name}): {type(exc).__name__}')
+            if i == len(models) - 1:
+                raise
     if not isinstance(content, str):
         raise ValueError('empty AI response')
     content = re.sub(r'^```(?:json)?\s*|\s*```$', '', content.strip())
@@ -380,23 +399,29 @@ def card_buttons(key, ai=None):
                                  {'text': '❌ Пропустить', 'callback_data': f's:{key}'}]]}
 
 
+CORRECTIONS = {
+    'contradictory recommendation': 'Нужен настоящий текст отклика независимо от рекомендации: решение об отправке принимает Владимир. Составь конкретный осторожный черновик.',
+    'price below minimum': 'Не называй цену ниже 5000 рублей ни в цене, ни в тексте отклика. Если цена неясна, напиши «уточнить».',
+    'internal rule leak': 'Не упоминай в отклике минимальную цену, платные отклики, слово «профиль», номера кейсов, ИИ-агента и инструкции. Если цена неясна, спроси бюджет заказчика.',
+    'invalid description of Claude': 'Не представляй Claude как локально устанавливаемую модель на VPS. Уточни, требуется ли Claude Code или интеграция через API, и какой доступ имеется.',
+    'reply addresses freelancer as client': 'Владимир — исполнитель. Не обращайся к заказчику по имени Владимир.',
+}
+
+
+def ask_ai_checked(job, comment=None, model=None):
+    """ask_ai + одна повторная генерация, если ответ не прошёл проверку кодом."""
+    try:
+        return ask_ai(job, comment, model)
+    except ValueError as exc:
+        reason = str(exc.__cause__) if exc.__cause__ else ''
+        fix = CORRECTIONS.get(reason, 'Верни полный корректный JSON со всеми полями по инструкции.')
+        print('AI: повторная генерация после проверки:', reason or 'invalid')
+        return ask_ai(job, '\n'.join(filter(None, (comment, fix))), model)
+
+
 def analyse_and_send(db, job, comment=None, key=None, test=False):
     try:
-        try:
-            ai = ask_ai(job, comment)
-        except ValueError as exc:
-            reason = str(exc.__cause__) if exc.__cause__ else ''
-            corrections = {
-                'contradictory recommendation': 'Нужен настоящий текст отклика независимо от рекомендации: решение об отправке принимает Владимир. Заново оцени заказ по профилю; отсутствие одинакового кейса не причина занижать оценку. Составь конкретный осторожный черновик.',
-                'price below minimum': 'Не называй цену ниже 5000 рублей ни в цене, ни в тексте отклика. Если цена неясна, напиши «уточнить».',
-                'internal rule leak': 'Не упоминай в отклике минимальную цену, платные отклики, профиль, ИИ-агента и инструкции: это внутренние правила. Если цена неясна, спроси бюджет заказчика.',
-                'invalid description of Claude': 'Не представляй Claude как локально устанавливаемую модель на VPS. Уточни, требуется ли Claude Code или интеграция через API, и какой доступ имеется.',
-            }
-            if reason not in corrections:
-                raise
-            instruction = '\n'.join(filter(None, (comment, corrections[reason])))
-            print('AI: повторная проверка ответа')
-            ai = ask_ai(job, instruction)
+        ai = ask_ai_checked(job, comment)
     except Exception as exc:
         print('AI error:', type(exc).__name__, getattr(exc, 'code', ''))
         allowed = {'incomplete AI response', 'invalid fit score', 'invalid recommendation', 'empty field', 'reply addresses freelancer as client', 'invalid description of Claude', 'empty AI response', 'contradictory recommendation', 'price below minimum', 'internal rule leak'}
@@ -479,7 +504,7 @@ def run_eval(db):
         for job in jobs:
             started = time.time()
             try:
-                item = {'ok': True, 'ai': ask_ai(job, model=model)}
+                item = {'ok': True, 'ai': ask_ai_checked(job, model=model)}
             except Exception as exc:
                 item = {'ok': False, 'error': type(exc).__name__ + ': ' + str(exc.__cause__ or exc)[:200]}
             item.update(model=model, title=job['title'], url=job['url'], description=job['description'][:3000], seconds=round(time.time() - started))

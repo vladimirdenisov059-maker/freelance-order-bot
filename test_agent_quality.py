@@ -15,7 +15,8 @@ class Quality(unittest.TestCase):
             return bot.ask_ai(JOB), call
 
     def test_internal_rules_do_not_leak(self):
-        for text in ('Мой минимальный бюджет 5000 ₽', 'минимальный отклик начинается с 5000 рублей', 'у меня мало платных откликов'):
+        for text in ('Мой минимальный бюджет 5000 ₽', 'минимальный отклик начинается с 5000 рублей', 'у меня мало платных откликов',
+                     'В профиле нет такого опыта', 'см. кейс 9 в портфолио'):
             with self.assertRaises(ValueError, msg=text):
                 self.run_ai([dict(DRAFT, reply=text)])
 
@@ -46,6 +47,23 @@ class Quality(unittest.TestCase):
         result, _ = self.run_ai([dict(DRAFT, facts='один факт', questions=None), {'problems': []}])
         self.assertEqual(result['facts'], ['один факт'])
         self.assertEqual(result['questions'], [])
+
+
+    def test_fallback_model_on_http_error(self):
+        import io, json as j, urllib.error
+        ok = j.dumps({'choices': [{'message': {'content': '{"problems": []}'}}]}).encode()
+        err = urllib.error.HTTPError(bot.AI_URL, 429, 'rate', {}, io.BytesIO(b'{"error":"rate limited"}'))
+        with patch.dict(os.environ, {'OPENROUTER_API_KEY': 'test'}), patch.object(bot, 'fetch', side_effect=[err, ok]) as f:
+            self.assertEqual(bot.ai_call('s', 'u'), {'problems': []})
+        models = [j.loads(c.kwargs['data'])['model'] for c in f.call_args_list]
+        self.assertEqual(models, [bot.AI_MODEL, bot.AI_FALLBACK])
+
+    def test_explicit_model_has_no_fallback(self):
+        import io, urllib.error
+        err = urllib.error.HTTPError(bot.AI_URL, 400, 'bad', {}, io.BytesIO(b'bad'))
+        with patch.dict(os.environ, {'OPENROUTER_API_KEY': 'test'}), patch.object(bot, 'fetch', side_effect=[err]):
+            with self.assertRaises(urllib.error.HTTPError):
+                bot.ai_call('s', 'u', model='x/y:free')
 
 
 if __name__ == '__main__':
