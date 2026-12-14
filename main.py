@@ -471,7 +471,7 @@ def handle_updates(db):
 def run_eval(db):
     import time
     models = [m.strip() for m in os.getenv('EVAL_MODELS', AI_MODEL).split(';') if m.strip()]
-    count = max(1, min(8, int(os.getenv('EVAL_COUNT', '5'))))
+    count = max(1, min(8, int(os.getenv('EVAL_COUNT', '3'))))
     rows = db.execute("SELECT data FROM seen WHERE id LIKE 'fl:%' AND score IS NOT NULL ORDER BY found_at DESC LIMIT ?", (count,)).fetchall()
     jobs = [json.loads(r[0]) for r in rows]
     out = []
