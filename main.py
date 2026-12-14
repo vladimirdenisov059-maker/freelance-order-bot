@@ -176,6 +176,7 @@ def digest_text(rows):
 def collect(db, sources):
     errors, stats = [], {'new': 0, 'kept': 0}
     for source, get_jobs in sources:
+        source_new, source_kept = 0, 0
         try:
             for job in get_jobs():
                 if db.execute('SELECT 1 FROM seen WHERE id = ?', (job['id'],)).fetchone():
@@ -184,10 +185,14 @@ def collect(db, sources):
                 db.execute('INSERT INTO seen VALUES (?, ?, ?, ?, ?)', (job['id'], json.dumps(job, ensure_ascii=False), points, why, datetime.now(timezone.utc).isoformat()))
                 stats['new'] += 1
                 stats['kept'] += points is not None
+                source_new += 1
+                source_kept += points is not None
             db.commit()
+            print(f'{source}: новых заказов: {source_new}, подходят профилю: {source_kept}')
         except Exception as exc:
             status = getattr(exc, 'code', None)
             errors.append(f'{source}: {type(exc).__name__}' + (f' HTTP {status}' if status else ''))
+            print(f'{source}: ошибка источника ({type(exc).__name__}' + (f', HTTP {status}' if status else '') + ')')
     return errors, stats
 
 
@@ -431,3 +436,4 @@ def main():
 
 if __name__ == '__main__':
     main()
+
