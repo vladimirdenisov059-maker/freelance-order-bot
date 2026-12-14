@@ -16,9 +16,13 @@ class Quality(unittest.TestCase):
 
     def test_internal_rules_do_not_leak(self):
         for text in ('Мой минимальный бюджет 5000 ₽', 'минимальный отклик начинается с 5000 рублей', 'у меня мало платных откликов',
-                     'В профиле нет такого опыта', 'см. кейс 9 в портфолио'):
+                     'В профиле нет такого опыта', 'Мой профиль — боты', 'см. кейс 9 в портфолио'):
             with self.assertRaises(ValueError, msg=text):
                 self.run_ai([dict(DRAFT, reply=text)])
+
+    def test_ordinary_words_are_not_leaks(self):
+        result, _ = self.run_ai([dict(DRAFT, reply='Нужен специалист с профильным опытом? Напишу инструкцию по установке.'), {'problems': []}])
+        self.assertIn('профильным', result['reply'])
 
     def test_clean_draft_passes_check(self):
         result, call = self.run_ai([dict(DRAFT), {'problems': []}])
