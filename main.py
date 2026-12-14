@@ -9,7 +9,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from mail_orders import mailbox_jobs, mailbox_diagnostics
+from mail_orders import mailbox_jobs, mailbox_diagnostics, confirm_forwarding
 
 FL_URL = 'https://www.fl.ru/rss/all.xml'
 KWORK_URL = 'https://kwork.ru/projects'
@@ -533,6 +533,9 @@ def main():
                 handle_updates(db)
             except Exception as exc:
                 print('Updates error:', type(exc).__name__)
+        if os.getenv('MAIL_DIAG') == 'confirm':  # разово: подтвердить пересылку Mail.ru (по просьбе владельца)
+            confirm_forwarding(os.environ['MAIL_USERNAME'], os.environ['MAIL_APP_PASSWORD'])
+            return
         if os.getenv('MAIL_DIAG') == 'true':  # диагностика ящика без текста писем
             mailbox_diagnostics(os.environ['MAIL_USERNAME'], os.environ['MAIL_APP_PASSWORD'])
             return

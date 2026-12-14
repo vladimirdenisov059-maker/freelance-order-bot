@@ -140,3 +140,37 @@ def mailbox_diagnostics(username, password, days=4):
             print(f'  тема: {subject[:120]}; пути e.mail.ru: {paths}')
             print(f'- от домена {domain} {fwd}; ссылок {sum(hosts.values())}, прямых на заказы {direct}; хосты: ' +
                   ', '.join(f'{h}×{n}' for h, n in hosts.most_common(6)))
+
+
+def confirm_forwarding(username, password):
+    """One-off: open the 'confirm' button of a Mail.ru forwarding confirmation letter (owner's request)."""
+    import urllib.request
+    since = (datetime.now(timezone.utc) - timedelta(days=7)).strftime('%d-%b-%Y')
+    with imaplib.IMAP4_SSL('imap.yandex.ru', timeout=30) as box:
+        box.login(username, password)
+        box.select('INBOX', readonly=True)
+        _, data = box.uid('search', None, 'SINCE', since)
+        for uid in reversed(data[0].split()):
+            _, records = box.uid('fetch', uid, '(BODY.PEEK[])')
+            raw = next((r[1] for r in records if isinstance(r, tuple) and isinstance(r[1], bytes)), None)
+            msg = email.message_from_bytes(raw, policy=email.policy.default)
+            subject = str(make_header(decode_header(msg.get('Subject', ''))))
+            if not str(msg.get('From', '')).lower().rstrip('>').endswith('mail.ru') or not subject.startswith('Подтвердите пересылку'):
+                continue
+            parser = Links()
+            for part in msg.walk():
+                if part.get_content_type() == 'text/html':
+                    parser.feed(part.get_content())
+            buttons = [(h, l) for h, l in parser.links if 'подтверд' in l.lower()]
+            print('Кнопок «Подтвердить»:', len(buttons), '; подписи всех ссылок:', [l[:40] for _, l in parser.links if l][:12])
+            for href, label in buttons[:1]:
+                req = urllib.request.Request(href, headers={'User-Agent': 'Mozilla/5.0'})
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    page = resp.read(300_000).decode('utf-8', 'replace')
+                    final = urlsplit(resp.geturl())
+                    title = re.search(r'<title[^>]*>(.*?)</title>', page, re.S | re.I)
+                    texts = re.findall(r'[^<>]{0,80}(?:пересылк|подтвержд|ошибк)[^<>]{0,80}', page, re.I)[:5]
+                    print('Ответ:', resp.status, final.hostname + final.path, '| заголовок:', title and ' '.join(title[1].split())[:100])
+                    print('Текст страницы:', [' '.join(t.split()) for t in texts])
+            return
+        print('Письмо подтверждения не найдено')

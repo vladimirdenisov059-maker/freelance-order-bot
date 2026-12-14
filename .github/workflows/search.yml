@@ -15,9 +15,9 @@ on:
         type: boolean
         default: false
       mail_diag:
-        description: Mailbox diagnostics (domains and counts only)
-        type: boolean
-        default: false
+        description: "Mailbox: true = diagnostics (domains/counts only), confirm = confirm Mail.ru forwarding"
+        type: string
+        required: false
       agent_eval:
         description: Compare AI models on saved orders (no Telegram, result as artifact)
         type: boolean
