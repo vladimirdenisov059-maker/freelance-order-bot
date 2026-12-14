@@ -225,7 +225,7 @@ AI_INSTRUCTIONS = """Ты помощник фрилансера. Тебе дан
 "price": ориентир цены в рублях или "уточнить";
 "days": ориентир срока или "уточнить";
 "case": какой подтверждённый кейс из профиля показать, либо «подходящего кейса нет»;
-"reply": если стоит откликаться — конкретный текст по правилам профиля со ссылкой на портфолио; иначе «Отклик не рекомендуется». Не оставляй поля пустыми."""
+"reply": конкретный краткий черновик отклика с осторожными формулировками и вопросами по правилам профиля, даже если ты считаешь отклик невыгодным: решение за Владимиром. Не обещай неподтверждённое и не оставляй поля пустыми."""
 
 
 def tg(method, **params):
@@ -272,15 +272,12 @@ def ask_ai(job, comment=None):
             raise ValueError('invalid recommendation')
         if not all(isinstance(result[k], str) and result[k].strip() for k in ('need', 'risks', 'price', 'days', 'case', 'reply')):
             raise ValueError('empty field')
-        if result['spend'].strip().casefold() == 'да':
-            if re.search(r'отклик\s+не\s+рекомендуется', result['reply'], re.I):
-                raise ValueError('contradictory recommendation')
-            if price_below_minimum(result['price']) or price_below_minimum(result['reply']):
-                raise ValueError('price below minimum')
-        if result['spend'].strip().casefold() == 'да' and 'https://disk.yandex.ru/d/lIRDHX13EpFSbg' not in result['reply']:
+        if re.search(r'отклик\s+не\s+рекомендуется', result['reply'], re.I):
+            raise ValueError('contradictory recommendation')
+        if price_below_minimum(result['price']) or price_below_minimum(result['reply']):
+            raise ValueError('price below minimum')
+        if 'https://disk.yandex.ru/d/lIRDHX13EpFSbg' not in result['reply']:
             result['reply'] += '\nПортфолио: https://disk.yandex.ru/d/lIRDHX13EpFSbg'
-        if result['spend'].strip().casefold() == 'нет':
-            result['reply'] = 'Отклик не рекомендуется'
         if re.search(r'(?i)\bвладимир\s*[,!]', result['reply']) and 'владимир' not in job['description'].casefold():
             raise ValueError('reply addresses freelancer as client')
         if re.search(r'(?i)бот-клок|модель\s+claude\s+запущена\s+на\s+vps', ' '.join(result[k] for k in ('need', 'risks', 'case', 'reply'))):
@@ -315,7 +312,7 @@ def analyse_and_send(db, job, comment=None, key=None, test=False):
         except ValueError as exc:
             reason = str(exc.__cause__) if exc.__cause__ else ''
             corrections = {
-                'contradictory recommendation': 'Твой ответ противоречив: при рекомендации «да» нужен настоящий текст отклика. Заново оцени заказ по профилю; отсутствие одинакового кейса не причина занижать оценку. Если рекомендуешь отклик, подготовь его конкретный текст.',
+                'contradictory recommendation': 'Нужен настоящий текст отклика независимо от рекомендации: решение об отправке принимает Владимир. Заново оцени заказ по профилю; отсутствие одинакового кейса не причина занижать оценку. Составь конкретный осторожный черновик.',
                 'price below minimum': 'Не называй цену ниже 5000 рублей ни в цене, ни в тексте отклика. Если цена неясна, напиши «уточнить».',
             }
             if reason not in corrections:
