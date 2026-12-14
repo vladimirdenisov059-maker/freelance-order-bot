@@ -134,5 +134,9 @@ def mailbox_diagnostics(username, password, days=4):
                     hosts[(urlsplit(url).hostname or '?').lower()] += 1
                     direct += bool(project_link(url))
             fwd = 'пересылка' if msg.get('X-Forwarded-To') or msg.get('X-Forwarded-Message-Id') or msg.get('Resent-From') else ''
+            service = domain.endswith(('mail.ru', 'fl.ru', 'free-lance.ru', 'kwork.ru'))
+            subject = str(make_header(decode_header(msg.get('Subject', '')))) if service else '(тема скрыта)'
+            paths = sorted({urlsplit(u).path for u in re.findall(r'https?://e\.mail\.ru[^\s<>"\']*', str(raw, 'latin-1'))})[:5] if service else []
+            print(f'  тема: {subject[:120]}; пути e.mail.ru: {paths}')
             print(f'- от домена {domain} {fwd}; ссылок {sum(hosts.values())}, прямых на заказы {direct}; хосты: ' +
                   ', '.join(f'{h}×{n}' for h, n in hosts.most_common(6)))
