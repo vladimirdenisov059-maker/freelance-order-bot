@@ -14,6 +14,10 @@ on:
         description: Analyse the last sent order with AI and send one card
         type: boolean
         default: false
+      mail_diag:
+        description: Mailbox diagnostics (domains and counts only)
+        type: boolean
+        default: false
       agent_eval:
         description: Compare AI models on saved orders (no Telegram, result as artifact)
         type: boolean
@@ -57,6 +61,7 @@ jobs:
           AGENT_TEST: ${{ inputs.agent_test }}
           TEST_PROJECT_ID: ${{ inputs.test_project_id }}
           AGENT_EVAL: ${{ inputs.agent_eval }}
+          MAIL_DIAG: ${{ inputs.mail_diag }}
           EVAL_MODELS: ${{ inputs.eval_models }}
           ENABLE_KWORK: 'false'
           AGENT: 'true'   # ИИ-карточки после подборки; выключить: 'false'

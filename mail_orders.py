@@ -102,3 +102,37 @@ def mailbox_jobs(username, password):
             raw = next((r[1] for r in records if isinstance(r, tuple) and isinstance(r[1], bytes)), None)
             if raw and len(raw) <= 2_000_000:
                 yield from message_jobs(raw)
+
+
+def mailbox_diagnostics(username, password, days=4):
+    """Diagnostics for public logs: only sender domains, link hosts and counts — no text, no addresses."""
+    from collections import Counter
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime('%d-%b-%Y')
+    with imaplib.IMAP4_SSL('imap.yandex.ru', timeout=30) as box:
+        box.login(username, password)
+        box.select('INBOX', readonly=True)
+        _, data = box.uid('search', None, 'SINCE', since)
+        uids = data[0].split()
+        print(f'Ящик: писем за {days} дн.: {len(uids)}')
+        for uid in uids[-30:]:
+            _, records = box.uid('fetch', uid, '(BODY.PEEK[])')
+            raw = next((r[1] for r in records if isinstance(r, tuple) and isinstance(r[1], bytes)), None)
+            if not raw:
+                continue
+            msg = email.message_from_bytes(raw, policy=email.policy.default)
+            sender = str(msg.get('From', ''))
+            domain = (re.findall(r'@([\w.-]+)', sender) or ['?'])[-1].lower()
+            hosts, direct = Counter(), 0
+            for part in (msg.walk() if msg.is_multipart() else [msg]):
+                if part.get_content_type() not in ('text/plain', 'text/html'):
+                    continue
+                try:
+                    content = part.get_content()
+                except (LookupError, UnicodeError):
+                    continue
+                for url in re.findall(r'https?://[^\s<>"\']+', content if isinstance(content, str) else ''):
+                    hosts[(urlsplit(url).hostname or '?').lower()] += 1
+                    direct += bool(project_link(url))
+            fwd = 'пересылка' if msg.get('X-Forwarded-To') or msg.get('X-Forwarded-Message-Id') or msg.get('Resent-From') else ''
+            print(f'- от домена {domain} {fwd}; ссылок {sum(hosts.values())}, прямых на заказы {direct}; хосты: ' +
+                  ', '.join(f'{h}×{n}' for h, n in hosts.most_common(6)))
