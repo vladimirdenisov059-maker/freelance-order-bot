@@ -282,6 +282,8 @@ def ask_ai(job, comment=None):
             raise ValueError('reply addresses freelancer as client')
         if re.search(r'(?i)бот-клок|модель\s+claude\s+запущена\s+на\s+vps', ' '.join(result[k] for k in ('need', 'risks', 'case', 'reply'))):
             raise ValueError('invalid description of Claude')
+        if re.search(r'(?i)(?:claude|клод).{0,70}локальн(?:ая|ой|ую|о)|локальн(?:ая|ой|ую|о).{0,70}(?:claude|клод)', ' '.join(result[k] for k in ('need', 'risks', 'case', 'reply'))):
+            raise ValueError('invalid description of Claude')
         return result
     except (ValueError, KeyError, IndexError, TypeError) as exc:
         raise ValueError('Invalid AI response') from exc
@@ -314,6 +316,7 @@ def analyse_and_send(db, job, comment=None, key=None, test=False):
             corrections = {
                 'contradictory recommendation': 'Нужен настоящий текст отклика независимо от рекомендации: решение об отправке принимает Владимир. Заново оцени заказ по профилю; отсутствие одинакового кейса не причина занижать оценку. Составь конкретный осторожный черновик.',
                 'price below minimum': 'Не называй цену ниже 5000 рублей ни в цене, ни в тексте отклика. Если цена неясна, напиши «уточнить».',
+                'invalid description of Claude': 'Не представляй Claude как локально устанавливаемую модель на VPS. Уточни, требуется ли Claude Code или интеграция через API, и какой доступ имеется.',
             }
             if reason not in corrections:
                 raise
