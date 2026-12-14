@@ -274,7 +274,10 @@ def ask_ai(job, comment=None):
             raise ValueError('empty field')
         if re.search(r'отклик\s+не\s+рекомендуется', result['reply'], re.I):
             raise ValueError('contradictory recommendation')
-        if price_below_minimum(result['price']) or price_below_minimum(result['reply']):
+        price_text = result['price'].strip()
+        if re.fullmatch(r'\d[\d\s\u00a0]*(?:[–—-]\s*\d[\d\s\u00a0]*)?', price_text):
+            price_text += ' ₽'
+        if price_below_minimum(price_text) or price_below_minimum(result['reply']):
             raise ValueError('price below minimum')
         if 'https://disk.yandex.ru/d/lIRDHX13EpFSbg' not in result['reply']:
             result['reply'] += '\nПортфолио: https://disk.yandex.ru/d/lIRDHX13EpFSbg'
