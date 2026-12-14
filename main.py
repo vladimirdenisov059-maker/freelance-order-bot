@@ -235,6 +235,18 @@ def tg(method, **params):
     return result['result']
 
 
+def price_below_minimum(text):
+    pattern = r'(?<!\d)(\d[\d \u00a0]*(?:[.,]\d+)?)\s*(тыс\.?\s*)?(?:[–—-]\s*(\d[\d \u00a0]*(?:[.,]\d+)?)\s*(тыс\.?\s*)?)?\s*(?:₽|руб(?:лей|ля|ль|\.)?)(?!\w)'
+    for m in re.finditer(pattern, text, re.I):
+        thousands = bool(m.group(2) or m.group(4))
+        for value in (m.group(1), m.group(3)):
+            if value:
+                number = float(re.sub(r'[\s\u00a0]', '', value).replace(',', '.'))
+                if number * (1000 if thousands else 1) < MIN_BUDGET_RUB:
+                    return True
+    return False
+
+
 def ask_ai(job, comment=None):
     user = f"ПРОФИЛЬ:\n{PROFILE_FILE.read_text(encoding='utf-8')}\n\nЗАКАЗ:\n{job['title']}\nКатегория: {job.get('category', '')}\n{job['description'][:3000]}\nСсылка: {job['url']}"
     if comment:
@@ -259,6 +271,11 @@ def ask_ai(job, comment=None):
             raise ValueError('invalid recommendation')
         if not all(isinstance(result[k], str) and result[k].strip() for k in ('need', 'risks', 'price', 'days', 'case', 'reply')):
             raise ValueError('empty field')
+        if result['spend'].strip().casefold() == 'да':
+            if re.search(r'отклик\s+не\s+рекомендуется', result['reply'], re.I):
+                raise ValueError('contradictory recommendation')
+            if price_below_minimum(result['price']) or price_below_minimum(result['reply']):
+                raise ValueError('price below minimum')
         if result['spend'].strip().casefold() == 'да' and 'https://disk.yandex.ru/d/lIRDHX13EpFSbg' not in result['reply']:
             result['reply'] += '\nПортфолио: https://disk.yandex.ru/d/lIRDHX13EpFSbg'
         if result['spend'].strip().casefold() == 'нет':
@@ -295,7 +312,7 @@ def analyse_and_send(db, job, comment=None, key=None, test=False):
         ai = ask_ai(job, comment)
     except Exception as exc:
         print('AI error:', type(exc).__name__, getattr(exc, 'code', ''))
-        allowed = {'incomplete AI response', 'invalid fit score', 'invalid recommendation', 'empty field', 'reply addresses freelancer as client', 'invalid description of Claude', 'empty AI response'}
+        allowed = {'incomplete AI response', 'invalid fit score', 'invalid recommendation', 'empty field', 'reply addresses freelancer as client', 'invalid description of Claude', 'empty AI response', 'contradictory recommendation', 'price below minimum'}
         if exc.__cause__ and str(exc.__cause__) in allowed:
             print('AI validation:', str(exc.__cause__))
         if getattr(exc, 'reason', None) is not None:
@@ -436,4 +453,3 @@ def main():
 
 if __name__ == '__main__':
     main()
-
