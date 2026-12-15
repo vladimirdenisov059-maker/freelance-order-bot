@@ -664,6 +664,10 @@ def main():
                             parts = [x for x in u.path.split('/') if x]
                             safe = [x if x.lower() in ('projects','project','view','go','click','track','redirect','categories','user','new') else ('<number>' if x.isdigit() else '<other>') for x in parts]
                             keys = sorted(k for k, _ in parse_qsl(u.query) if k in ('id', 'project', 'project_id', 'utm_source', 'utm_medium'))
+                            if 'project' in keys and len(parts) == 1 and re.fullmatch(r'[A-Za-z_-]{1,30}', parts[0]):
+                                safe[0] = parts[0]
+                                val = dict(parse_qsl(u.query)).get('project', '')
+                                keys.append('project-value-numeric' if val.isdigit() else 'project-value-other')
                             shapes['/' + '/'.join(safe) + ('?' + '&'.join(keys) if keys else '')] += 1
             for shape, count in shapes.most_common(): print('Kwork форма ссылки:', shape, count)
             return
