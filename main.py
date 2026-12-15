@@ -638,6 +638,35 @@ def main():
                     moved += 1
                 print('Kwork: перемещено из спама во входящие:', moved)
             return
+        if os.getenv('MAIL_DIAG') == 'kwork_links':
+            import imaplib, email, re
+            from urllib.parse import urlsplit, parse_qsl
+            from collections import Counter
+            shapes = Counter()
+            with imaplib.IMAP4_SSL('imap.yandex.ru', timeout=30) as box:
+                box.login(os.environ['MAIL_USERNAME'], os.environ['MAIL_APP_PASSWORD'])
+                box.select('INBOX', readonly=True)
+                status, data = box.uid('search', None, 'FROM', 'news@kwork.ru')
+                if status != 'OK': raise RuntimeError('Cannot search mail')
+                for uid in data[0].split()[-10:]:
+                    status, rows = box.uid('fetch', uid, '(BODY.PEEK[])')
+                    if status != 'OK': raise RuntimeError('Cannot read mail')
+                    raw = next((r[1] for r in rows if isinstance(r, tuple) and isinstance(r[1], bytes)), None)
+                    if not raw: continue
+                    msg = email.message_from_bytes(raw, policy=email.policy.default)
+                    for part in msg.walk():
+                        if part.get_content_type() not in ('text/plain', 'text/html'): continue
+                        try: content = part.get_content()
+                        except Exception: continue
+                        for url in re.findall(r'https?://[^\s<>\"\']+', content):
+                            u = urlsplit(url)
+                            if (u.hostname or '').lower() not in ('kwork.ru','www.kwork.ru'): continue
+                            parts = [x for x in u.path.split('/') if x]
+                            safe = [x if x.lower() in ('projects','project','view','go','click','track','redirect','categories','user','new') else ('<number>' if x.isdigit() else '<other>') for x in parts]
+                            keys = sorted(k for k, _ in parse_qsl(u.query) if k in ('id', 'project', 'project_id', 'utm_source', 'utm_medium'))
+                            shapes['/' + '/'.join(safe) + ('?' + '&'.join(keys) if keys else '')] += 1
+            for shape, count in shapes.most_common(): print('Kwork форма ссылки:', shape, count)
+            return
         if os.getenv('MAIL_DIAG') == 'spam_check':
             import imaplib, email
             with imaplib.IMAP4_SSL('imap.yandex.ru', timeout=30) as box:
