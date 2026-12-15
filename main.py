@@ -163,10 +163,7 @@ def hh_jobs():
 
 
 def send_text(text):
-    data = urllib.parse.urlencode({'chat_id': os.environ['TELEGRAM_CHAT_ID'], 'text': text, 'parse_mode': 'HTML', 'disable_web_page_preview': 'true'}).encode()
-    result = json.loads(fetch('https://api.telegram.org/bot' + os.environ['TELEGRAM_BOT_TOKEN'] + '/sendMessage', data))
-    if not result.get('ok'):
-        raise RuntimeError('Telegram did not accept the message')
+    tg('sendMessage', chat_id=os.environ['TELEGRAM_CHAT_ID'], text=text, parse_mode='HTML', disable_web_page_preview='true')
 
 
 def digest_text(rows, header='Новые заказы'):
@@ -279,8 +276,19 @@ CRITIC_INSTRUCTIONS = """Ты строгий проверяющий. Тебе д
 
 
 def tg(method, **params):
+    import time
     data = urllib.parse.urlencode({k: (json.dumps(v, ensure_ascii=False) if isinstance(v, (dict, list)) else v) for k, v in params.items()}).encode()
-    result = json.loads(fetch('https://api.telegram.org/bot' + os.environ['TELEGRAM_BOT_TOKEN'] + '/' + method, data))
+    for attempt in range(3):  # повтор при сетевом обрыве; ошибки самого Telegram (HTTP 4xx) не повторяем
+        try:
+            result = json.loads(fetch('https://api.telegram.org/bot' + os.environ['TELEGRAM_BOT_TOKEN'] + '/' + method, data))
+            break
+        except urllib.error.HTTPError:
+            raise
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
+            print(f'Telegram: обрыв соединения ({type(exc).__name__}), попытка {attempt + 1} из 3')
+            if attempt == 2:
+                raise
+            time.sleep(5)
     if not result.get('ok'):
         raise RuntimeError('Telegram error in ' + method)
     return result['result']
@@ -445,7 +453,7 @@ def analyse_and_send(db, job, comment=None, key=None, test=False, queued=False):
         ai = ask_ai_checked(job, comment)
     except Exception as exc:
         print('AI error:', type(exc).__name__, getattr(exc, 'code', ''))
-        if queued and not isinstance(exc, ValueError):
+        if queued:  # ИИ недоступен или ответил с ошибкой — попробуем в следующем запуске
             status = db.execute('SELECT status FROM drafts WHERE key = ?', (key,)).fetchone()[0]
             tries = int(status.split(':')[1]) + 1 if status.startswith('queued:') else 1
             if tries < AI_MAX_TRIES:
@@ -464,15 +472,15 @@ def analyse_and_send(db, job, comment=None, key=None, test=False, queued=False):
     now = datetime.now(timezone.utc).isoformat()
     if key is None:
         key = db.execute('INSERT INTO drafts (job_id, job, ai, status, updated) VALUES (?, ?, ?, ?, ?)',
-                         (job['id'], json.dumps(job, ensure_ascii=False), json.dumps(ai, ensure_ascii=False), 'new', now)).lastrowid
-    else:
-        db.execute('UPDATE drafts SET ai = ?, status = ?, updated = ? WHERE key = ?', (json.dumps(ai, ensure_ascii=False), 'new', now, key))
-    db.commit()
+                         (job['id'], json.dumps(job, ensure_ascii=False), json.dumps(ai, ensure_ascii=False), 'sending', now)).lastrowid
+        db.commit()
     if test:
         tg('sendMessage', chat_id=os.environ['TELEGRAM_CHAT_ID'], text=card_text(key, job, ai) + '\n\nТест: кнопки пока отключены.', parse_mode='HTML', disable_web_page_preview='true')
     else:
         tg('sendMessage', chat_id=os.environ['TELEGRAM_CHAT_ID'], text=card_text(key, job, ai), parse_mode='HTML',
            disable_web_page_preview='true', reply_markup=card_buttons(key, ai))
+    db.execute('UPDATE drafts SET ai = ?, status = ?, updated = ? WHERE key = ?', (json.dumps(ai, ensure_ascii=False), 'new', now, key))
+    db.commit()
     return True
 
 
@@ -499,7 +507,12 @@ def process_queue(db):
             if AI_DEADLINE[0] - time.monotonic() < 30:
                 print(f'AI: бюджет времени исчерпан, в очереди осталось карточек: {len(queue)}')
                 break
-            if analyse_and_send(db, json.loads(job), key=key, queued=True):
+            try:
+                done = analyse_and_send(db, json.loads(job), key=key, queued=True)
+            except Exception as exc:  # например, Telegram недоступен: карточка остаётся в очереди
+                print('Карточка не отправлена, остаётся в очереди:', type(exc).__name__)
+                break
+            if done:
                 queue = queue[1:]
             else:
                 break  # ИИ недоступен — остальные тоже ждут следующего запуска

@@ -123,12 +123,24 @@ class CardQueue(unittest.TestCase):
         self.assertEqual(self.statuses(), ['new', 'new'])
         self.assertEqual(tg.call_count, 2)
 
-    def test_bad_answer_is_not_retried_forever(self):
-        bad = ValueError('Invalid AI response')
-        tg = self.run_queue([bad, dict(DRAFT, check=[])])
-        self.assertEqual(self.statuses(), ['new', 'new'])
-        self.assertEqual(tg.call_count, 2)
+    def test_bad_answer_waits_for_next_run(self):
+        tg = self.run_queue([ValueError('Invalid AI response')])
+        self.assertEqual(self.statuses(), ['queued:1', 'queued:0'])
+        tg.assert_not_called()
 
+    def test_telegram_failure_keeps_card_queued(self):
+        with patch.object(bot, 'ask_ai_checked', return_value=dict(DRAFT, check=[])), \
+             patch.object(bot, 'tg', side_effect=RuntimeError('down')), patch.dict(os.environ, {'TELEGRAM_CHAT_ID': '1'}):
+            bot.process_queue(self.db)
+        self.assertEqual(self.statuses(), ['queued:0', 'queued:0'])
+
+    def test_tg_retries_network_errors(self):
+        import urllib.error
+        ok = b'{"ok": true, "result": 1}'
+        with patch.object(bot, 'fetch', side_effect=[urllib.error.URLError('reset'), ok]) as f, \
+             patch.dict(os.environ, {'TELEGRAM_BOT_TOKEN': 't'}), patch('time.sleep'):
+            self.assertEqual(bot.tg('sendMessage', text='x'), 1)
+        self.assertEqual(f.call_count, 2)
 
 if __name__ == '__main__':
     unittest.main()
