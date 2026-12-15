@@ -64,7 +64,7 @@ jobs:
           MAIL_DIAG: ${{ inputs.mail_diag }}
           EVAL_MODELS: ${{ inputs.eval_models }}
           ENABLE_KWORK: 'false'
-          AGENT: 'false'  # ИИ-карточки после подборки; выключить: 'false'
+          AGENT: 'true'   # ИИ-карточки к отправленным заказам (включено по слову Владимира 15.12); выключить: 'false'
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           MAIL_USERNAME: ${{ secrets.MAIL_USERNAME }}
           MAIL_APP_PASSWORD: ${{ secrets.MAIL_APP_PASSWORD }}
