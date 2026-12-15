@@ -147,6 +147,10 @@ def message_jobs(raw):
         if match[0] in seen or not (title or subject.strip()):
             continue
         seen.add(match[0])
+        # Kwork places the project link at the end of each card; following
+        # text belongs to the next card, not to this project.
+        if match[1] == 'Kwork':
+            description = ''
         yield {'id': match[0], 'source': match[1], 'url': match[2], 'title': (title or subject.strip())[:250],
                'description': description, 'category': '', 'origin': 'mail'}
     for url, label in links:
