@@ -537,7 +537,6 @@ def main():
             confirm_forwarding(os.environ['MAIL_USERNAME'], os.environ['MAIL_APP_PASSWORD'])
             return
         if os.getenv('MAIL_DIAG') == 'true':  # диагностика ящика без текста писем
-            mailbox_diagnostics(os.environ['MAIL_USERNAME'], os.environ['MAIL_APP_PASSWORD'])
             jobs = list(mailbox_jobs(os.environ['MAIL_USERNAME'], os.environ['MAIL_APP_PASSWORD']))
             for source in ('FL.ru', 'Kwork'):
                 selected = [j for j in jobs if j['source'] == source]
