@@ -15,7 +15,7 @@ with sync_playwright() as pw:
                 absolute = urljoin(url, href or "")
                 parsed = urlsplit(absolute)
                 if (parsed.hostname or "").lower() not in ("fl.ru", "www.fl.ru", "kwork.ru", "www.kwork.ru"): continue
-                if re.match(r"^/projects/\\d+(/|$)", parsed.path): links.append(absolute)
+                if re.match(r"^/projects/\d+(/|$)", parsed.path): links.append(absolute)
             links = list(dict.fromkeys(links))
             print(name, "HTTP", response.status if response else "нет ответа", "unique_project_urls", len(links), flush=True)
             if links:
