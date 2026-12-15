@@ -557,7 +557,8 @@ def main():
                 print(f'Проверка {source}: уникальных {len(unique)}, с описанием {with_desc}, уже в базе {in_db}')
                 for j in unique.values():
                     points, why = score(j)
-                    print(f'Оценка {source}: {j["title"][:100]} | описание {len(j["description"])} симв. | {points} | {why}')
+                    saved = db.execute('SELECT score FROM seen WHERE id = ?', (j['id'],)).fetchone()
+                    print(f'Оценка {source}: {j["title"][:100]} | описание {len(j["description"])} симв. | {points} | {why} | в базе: {saved[0] if saved else "нет"}')
             return
         if os.getenv('AGENT_EVAL') == 'true':  # сравнение моделей без Telegram: результат в файл-артефакт
             run_eval(db)
@@ -592,7 +593,7 @@ def main():
             sources.append(('hh.ru', hh_jobs))
         errors, stats = collect(db, sources)
         rescore_saved(db)
-        print(f"Новых заказов: {stats['new']}, подходят профилю: {stats['kept']}")
+        print(f"Новых заказов: {stats['new']}, подходят профилю: {stats['kept']}, дополнено описанием из писем: {stats.get('enriched', 0)}")
         today = (datetime.now(timezone.utc) + timedelta(hours=3)).date().isoformat()  # дата по Москве
         if os.getenv('DIGEST') == 'true' and not dry and kv(db, 'last_digest') == today:
             print('Подборка сегодня уже отправлена — повтор не шлём')
