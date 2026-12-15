@@ -79,5 +79,17 @@ class Quality(unittest.TestCase):
         self.assertIn('a:4', str(bot.card_buttons(4, {'spend': 'да', 'check': []})))
 
 
+    def test_time_budget_stops_ai_calls(self):
+        import time
+        bot.AI_DEADLINE[0] = time.monotonic() + 5
+        try:
+            with patch.dict(os.environ, {'OPENROUTER_API_KEY': 'test'}), patch.object(bot, 'fetch') as f:
+                with self.assertRaises(TimeoutError):
+                    bot.ai_call('s', 'u')
+                f.assert_not_called()
+        finally:
+            bot.AI_DEADLINE[0] = None
+
+
 if __name__ == '__main__':
     unittest.main()

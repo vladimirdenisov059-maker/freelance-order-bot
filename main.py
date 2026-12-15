@@ -226,6 +226,8 @@ def pick(db):
 # ===================== ИИ-агент откликов =====================
 AI_URL = 'https://openrouter.ai/api/v1/chat/completions'
 AI_MODEL = os.getenv('AI_MODEL', 'nvidia/nemotron-3-ultra-550b-a55b:free')  # бесплатная модель OpenRouter, лучшая по сравнению 14.12
+AI_DEADLINE = [None]  # общий бюджет времени ИИ на запуск (time.monotonic), задаётся в main
+AI_BUDGET_SEC = int(os.getenv('AI_BUDGET_SEC', '480'))
 AI_FALLBACK = os.getenv('AI_FALLBACK', 'nvidia/nemotron-3.5-lightning:free')  # запасная при сбое основной
 PROFILE_FILE = Path(__file__).with_name('profile.md')
 PORTFOLIO_URL = 'https://disk.yandex.ru/d/lIRDHX13EpFSbg'
@@ -305,11 +307,15 @@ def job_text(job):
 def ai_call(system, user, model=None, temperature=0.4):
     models = [model] if model else [AI_MODEL] + [m for m in [AI_FALLBACK] if m and m != AI_MODEL]
     headers = {'Authorization': 'Bearer ' + os.environ['OPENROUTER_API_KEY'].strip(), 'Content-Type': 'application/json', 'Accept': 'application/json'}
+    import time
     for i, name in enumerate(models):
+        left = AI_DEADLINE[0] - time.monotonic() if AI_DEADLINE[0] else 120
+        if left < 15:
+            raise TimeoutError('AI time budget exhausted')
         body = json.dumps({'model': name, 'temperature': temperature, 'max_tokens': 2200, 'reasoning': {'enabled': False},
                            'messages': [{'role': 'system', 'content': system}, {'role': 'user', 'content': user}]}).encode()
         try:
-            raw = fetch(AI_URL, data=body, headers=headers, timeout=120).decode('utf-8', 'replace')
+            raw = fetch(AI_URL, data=body, headers=headers, timeout=min(90, left)).decode('utf-8', 'replace')
             content = json.loads(raw)['choices'][0]['message']['content']
             break
         except urllib.error.HTTPError as exc:
@@ -607,8 +613,11 @@ def main():
             db.commit()
             print(f'Отправлено в Telegram: {len(picked)}')
             if agent_on:
+                import time
+                AI_DEADLINE[0] = time.monotonic() + AI_BUDGET_SEC
                 for job, *_ in picked:
                     analyse_and_send(db, job)
+                AI_DEADLINE[0] = None
         else:
             waiting = db.execute("SELECT count(*) FROM seen WHERE score IS NOT NULL AND id NOT IN (SELECT id FROM sent)").fetchone()[0]
             print(f'Новых подходящих заказов для отправки нет (подходящих неотправленных за всё время: {waiting}, свежих за сутки среди них нет)')
