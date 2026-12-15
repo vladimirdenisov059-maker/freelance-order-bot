@@ -70,5 +70,14 @@ class Quality(unittest.TestCase):
                 bot.ai_call('s', 'u', model='x/y:free')
 
 
+    def test_missing_problems_field_is_not_success(self):  # от Codex
+        result, _ = self.run_ai([dict(DRAFT), {}])
+        self.assertTrue(result['check'])
+
+    def test_no_approve_button_when_check_has_findings(self):  # от Codex
+        self.assertNotIn('a:4', str(bot.card_buttons(4, {'spend': 'да', 'check': ['нет подтверждения']})))
+        self.assertIn('a:4', str(bot.card_buttons(4, {'spend': 'да', 'check': []})))
+
+
 if __name__ == '__main__':
     unittest.main()

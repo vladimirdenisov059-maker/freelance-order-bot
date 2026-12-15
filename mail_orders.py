@@ -29,6 +29,75 @@ class Links(HTMLParser):
             self.href, self.label = None, []
 
 
+class Flow(HTMLParser):
+    """Text stream with link boundaries: lets us take the text under each project link as its description."""
+    SKIP = {'script', 'style', 'head', 'title'}
+    BREAK = {'br', 'p', 'div', 'tr', 'td', 'li', 'table', 'h1', 'h2', 'h3', 'h4'}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.items, self.skip, self.href = [], 0, None
+
+    def handle_starttag(self, tag, attrs):
+        tag = tag.lower()
+        if tag in self.SKIP:
+            self.skip += 1
+        elif tag == 'a':
+            self.href = dict(attrs).get('href') or ''
+            self.items.append(('link', self.href))
+        elif tag in self.BREAK:
+            self.items.append(('text', '\n'))
+
+    def handle_endtag(self, tag):
+        tag = tag.lower()
+        if tag in self.SKIP:
+            self.skip = max(0, self.skip - 1)
+        elif tag == 'a':
+            self.items.append(('end', None))
+            self.href = None
+        elif tag in self.BREAK:
+            self.items.append(('text', '\n'))
+
+    def handle_data(self, data):
+        if not self.skip:
+            self.items.append(('label' if self.href is not None else 'text', data))
+
+
+FOOTER = re.compile(r'(?i)настроить список|отписаться|вы получили это письмо|служба поддержки|©|все заказы на')
+GENERIC_LABEL = re.compile(r'(?i)^(?:откликнуться|подробнее|смотреть|открыть|перейти|ответить)\b')
+
+
+def html_blocks(content):
+    """[(project match, title, description)] in order of appearance."""
+    flow = Flow()
+    flow.feed(content)
+    blocks, current, in_project = [], None, False
+    for kind, value in flow.items:
+        if kind == 'link':
+            match = project_link(value)
+            in_project = bool(match)
+            if match and (current is None or current['match'][0] != match[0]):
+                current = {'match': match, 'labels': [], 'text': []}
+                blocks.append(current)
+            if match:
+                current['labels'].append('')
+        elif kind == 'end':
+            in_project = False
+        elif kind == 'label' and in_project:
+            current['labels'][-1] += value
+        elif kind == 'text' and current is not None:
+            current['text'].append(value)
+    result = []
+    for b in blocks:
+        labels = [' '.join(l.split()) for l in b['labels']]
+        title = max((l for l in labels if l and not GENERIC_LABEL.match(l)), key=len, default='')
+        text = ''.join(b['text'])
+        cut = FOOTER.search(text)
+        text = ' '.join((text[:cut.start()] if cut else text).split())
+        result.append((b['match'], title, text[:800]))
+    return result
+
+
 def project_link(url):
     """Only direct links to projects on the two permitted exchanges."""
     try:
@@ -53,7 +122,7 @@ def message_jobs(raw):
     msg = email.message_from_bytes(raw, policy=email.policy.default)
     subject = str(make_header(decode_header(msg.get('Subject', ''))))
     parts = msg.walk() if msg.is_multipart() else [msg]
-    links = []
+    links, blocks = [], []
     for part in parts:
         if part.get_content_disposition() == 'attachment' or part.get_content_type() not in ('text/plain', 'text/html'):
             continue
@@ -64,14 +133,18 @@ def message_jobs(raw):
         if not isinstance(content, str):
             continue
         if part.get_content_type() == 'text/html':
-            parser = Links()
-            parser.feed(content)
-            links.extend(parser.links)
+            blocks.extend(html_blocks(content))
         else:
             links.extend((url, '') for url in re.findall(r'https://[^\s<>"\']+', content))
     # Generic digest subjects and labels are not reliable project descriptions.
     # Keep one project per meaningful link and never invent its contents.
     seen = set()
+    for match, title, description in blocks:
+        if match[0] in seen or not (title or subject.strip()):
+            continue
+        seen.add(match[0])
+        yield {'id': match[0], 'source': match[1], 'url': match[2], 'title': (title or subject.strip())[:250],
+               'description': description, 'category': '', 'origin': 'mail'}
     for url, label in links:
         match = project_link(url)
         if not match or match[0] in seen:

@@ -180,7 +180,13 @@ def collect(db, sources):
         source_new, source_kept = 0, 0
         try:
             for job in get_jobs():
-                if db.execute('SELECT 1 FROM seen WHERE id = ?', (job['id'],)).fetchone():
+                row = db.execute('SELECT data FROM seen WHERE id = ?', (job['id'],)).fetchone()
+                if row:
+                    old = json.loads(row[0])
+                    if len(job.get('description') or '') > len(old.get('description') or ''):  # письмо дало описание — дополняем и переоцениваем
+                        points, why = score(job)
+                        db.execute('UPDATE seen SET data = ?, score = ?, why = ? WHERE id = ?', (json.dumps(job, ensure_ascii=False), points, why, job['id']))
+                        stats['enriched'] = stats.get('enriched', 0) + 1
                     continue
                 points, why = score(job)
                 db.execute('INSERT INTO seen VALUES (?, ?, ?, ?, ?)', (job['id'], json.dumps(job, ensure_ascii=False), points, why, datetime.now(timezone.utc).isoformat()))
@@ -361,7 +367,7 @@ def critic_ai(job, result, model=None):
     user = (f"ЗАКАЗ:\n{job_text(job)}\n\nПРОФИЛЬ ИСПОЛНИТЕЛЯ:\n{PROFILE_FILE.read_text(encoding='utf-8')}\n\n"
             f"ЧЕРНОВИК:\n{json.dumps(draft, ensure_ascii=False)}")
     try:
-        problems = ai_call(CRITIC_INSTRUCTIONS, user, model, temperature=0).get('problems', [])
+        problems = ai_call(CRITIC_INSTRUCTIONS, user, model, temperature=0)['problems']  # нет поля = проверка не выполнена
     except Exception as exc:
         print('AI critic error:', type(exc).__name__)
         return None
@@ -388,12 +394,12 @@ def card_text(key, job, ai):
             f"Подходит: <b>{e(str(ai.get('fit', '?')))}/10</b> · тратить отклик: <b>{e(str(ai.get('spend', '?')))}</b>\n"
             f"Суть: {e(str(ai.get('need', '')))}\nРиски: {e(str(ai.get('risks', '')))}\n"
             f"Цена: {e(str(ai.get('price', '')))} · срок: {e(str(ai.get('days', '')))}\nКейс: {e(str(ai.get('case', '')))}\n"
-            + (f"⚠️ Проверка: {e('; '.join(map(str, ai['check'])))}\n" if ai.get('check') else "✔️ Проверка: выдуманного не найдено\n")
+            + (f"⚠️ Проверка: {e('; '.join(map(str, ai['check'])))}\n" if ai.get('check') else "Проверка ИИ не выявила замечаний; проверьте факты вручную.\n")
             + f"{e(job['url'])}\n\n<b>Черновик отклика:</b>\n{e(str(ai.get('reply', '')))}")[:4000]
 
 
 def card_buttons(key, ai=None):
-    buttons = [{'text': '✅ Одобрить', 'callback_data': f'a:{key}'}] if ai and str(ai.get('spend', '')).strip().casefold() == 'да' else []
+    buttons = [{'text': '✅ Одобрить', 'callback_data': f'a:{key}'}] if ai and not ai.get('check') and str(ai.get('spend', '')).strip().casefold() == 'да' else []
     return {'inline_keyboard': [buttons + [
                                  {'text': '✏️ Исправить', 'callback_data': f'e:{key}'},
                                  {'text': '❌ Пропустить', 'callback_data': f's:{key}'}]]}
@@ -536,8 +542,17 @@ def main():
         if os.getenv('MAIL_DIAG') == 'confirm':  # разово: подтвердить пересылку Mail.ru (по просьбе владельца)
             confirm_forwarding(os.environ['MAIL_USERNAME'], os.environ['MAIL_APP_PASSWORD'])
             return
-        if os.getenv('MAIL_DIAG') == 'true':  # диагностика ящика без текста писем
+        if os.getenv('MAIL_DIAG') == 'true':  # диагностика ящика: домены писем + публичные заказы с причиной оценки
             mailbox_diagnostics(os.environ['MAIL_USERNAME'], os.environ['MAIL_APP_PASSWORD'])
+            jobs = list(mailbox_jobs(os.environ['MAIL_USERNAME'], os.environ['MAIL_APP_PASSWORD']))
+            for source in ('FL.ru', 'Kwork'):
+                unique = {j['id']: j for j in jobs if j['source'] == source}
+                in_db = sum(bool(db.execute('SELECT 1 FROM seen WHERE id = ?', (k,)).fetchone()) for k in unique)
+                with_desc = sum(bool(j['description']) for j in unique.values())
+                print(f'Проверка {source}: уникальных {len(unique)}, с описанием {with_desc}, уже в базе {in_db}')
+                for j in unique.values():
+                    points, why = score(j)
+                    print(f'Оценка {source}: {j["title"][:100]} | описание {len(j["description"])} симв. | {points} | {why}')
             return
         if os.getenv('AGENT_EVAL') == 'true':  # сравнение моделей без Telegram: результат в файл-артефакт
             run_eval(db)
