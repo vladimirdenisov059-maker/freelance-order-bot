@@ -619,7 +619,12 @@ def main():
                 for job, *_ in picked:
                     analyse_and_send(db, job)
         else:
-            print('Новых подходящих заказов для отправки нет')
+            sent_today = db.execute('SELECT count(*) FROM sent WHERE sent_at >= ?', (moscow_midnight_utc(),)).fetchone()[0]
+            waiting = db.execute("SELECT count(*), min(found_at) FROM seen WHERE score IS NOT NULL AND id NOT IN (SELECT id FROM sent)").fetchone()
+            print(f'Новых подходящих заказов для отправки нет. Отправлено сегодня: {sent_today} из {DIGEST_SIZE}; '
+                  f'подходящих неотправленных всего: {waiting[0]} (самый ранний найден {waiting[1]})')
+            for jid, found_at, sc in db.execute("SELECT id, found_at, score FROM seen WHERE score IS NOT NULL AND id NOT IN (SELECT id FROM sent) ORDER BY found_at DESC LIMIT 8"):
+                print(f'  ждёт: {jid[:60]} · найден {found_at[:16]} · {sc} б.')
         if errors:
             raise SystemExit('Ошибки источников или Telegram: ' + '; '.join(errors))
 
