@@ -228,7 +228,8 @@ AI_URL = 'https://openrouter.ai/api/v1/chat/completions'
 AI_MODEL = os.getenv('AI_MODEL', 'nvidia/nemotron-3-ultra-550b-a55b:free')  # бесплатная модель OpenRouter, лучшая по сравнению 14.12
 AI_DEADLINE = [None]  # общий бюджет времени ИИ на запуск (time.monotonic), задаётся в main
 AI_BUDGET_SEC = int(os.getenv('AI_BUDGET_SEC', '480'))
-AI_FALLBACK = os.getenv('AI_FALLBACK', 'nvidia/nemotron-3.5-lightning:free')  # запасная при сбое основной
+AI_FALLBACK = os.getenv('AI_FALLBACK', 'nvidia/nemotron-3.5-lightning:free;google/gemma-4-31b-it:free')  # запасные по очереди, через ;
+AI_MAX_TRIES = 3  # запусков подряд, в которых ИИ был недоступен, прежде чем прислать карточку без разбора
 PROFILE_FILE = Path(__file__).with_name('profile.md')
 PORTFOLIO_URL = 'https://disk.yandex.ru/d/lIRDHX13EpFSbg'
 AI_INSTRUCTIONS = """Ты помощник фрилансера Владимира. Тебе дан его профиль и заказ с фриланс-биржи. Владимир — исполнитель, а не заказчик: не обращайся к заказчику по этому имени. Название Claude не переводи и не заменяй.
@@ -305,7 +306,7 @@ def job_text(job):
 
 
 def ai_call(system, user, model=None, temperature=0.4):
-    models = [model] if model else [AI_MODEL] + [m for m in [AI_FALLBACK] if m and m != AI_MODEL]
+    models = [model] if model else [AI_MODEL] + [m.strip() for m in AI_FALLBACK.split(';') if m.strip() and m.strip() != AI_MODEL]
     headers = {'Authorization': 'Bearer ' + os.environ['OPENROUTER_API_KEY'].strip(), 'Content-Type': 'application/json', 'Accept': 'application/json'}
     import time
     for i, name in enumerate(models):
@@ -438,11 +439,20 @@ def ask_ai_checked(job, comment=None, model=None):
         return ask_ai(job, '\n'.join(filter(None, (comment, fix))), model)
 
 
-def analyse_and_send(db, job, comment=None, key=None, test=False):
+def analyse_and_send(db, job, comment=None, key=None, test=False, queued=False):
+    """Разбор заказа и карточка. queued=True: если ИИ недоступен (таймаут/перегрузка), оставить в очереди и вернуть False."""
     try:
         ai = ask_ai_checked(job, comment)
     except Exception as exc:
         print('AI error:', type(exc).__name__, getattr(exc, 'code', ''))
+        if queued and not isinstance(exc, ValueError):
+            status = db.execute('SELECT status FROM drafts WHERE key = ?', (key,)).fetchone()[0]
+            tries = int(status.split(':')[1]) + 1 if status.startswith('queued:') else 1
+            if tries < AI_MAX_TRIES:
+                db.execute('UPDATE drafts SET status = ? WHERE key = ?', (f'queued:{tries}', key))
+                db.commit()
+                print(f'AI: карточка #{key} отложена до следующего запуска (попытка {tries} из {AI_MAX_TRIES})')
+                return False
         allowed = {'incomplete AI response', 'invalid fit score', 'invalid recommendation', 'empty field', 'reply addresses freelancer as client', 'invalid description of Claude', 'empty AI response', 'contradictory recommendation', 'price below minimum', 'internal rule leak'}
         if exc.__cause__ and str(exc.__cause__) in allowed:
             print('AI validation:', str(exc.__cause__))
@@ -463,6 +473,38 @@ def analyse_and_send(db, job, comment=None, key=None, test=False):
     else:
         tg('sendMessage', chat_id=os.environ['TELEGRAM_CHAT_ID'], text=card_text(key, job, ai), parse_mode='HTML',
            disable_web_page_preview='true', reply_markup=card_buttons(key, ai))
+    return True
+
+
+def enqueue_cards(db, jobs):
+    now = datetime.now(timezone.utc).isoformat()
+    for job in jobs:
+        db.execute('INSERT INTO drafts (job_id, job, ai, status, updated) VALUES (?, ?, ?, ?, ?)',
+                   (job['id'], json.dumps(job, ensure_ascii=False), 'null', 'queued:0', now))
+    db.commit()
+
+
+def process_queue(db):
+    """Готовит отложенные ИИ-карточки в пределах бюджета времени запуска; недоступность ИИ не теряет карточки."""
+    import time
+    stale = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
+    db.execute("UPDATE drafts SET status = 'expired' WHERE status LIKE 'queued:%' AND updated < ?", (stale,))
+    db.commit()
+    queue = db.execute("SELECT key, job FROM drafts WHERE status LIKE 'queued:%' ORDER BY key").fetchall()
+    if not queue:
+        return
+    AI_DEADLINE[0] = time.monotonic() + AI_BUDGET_SEC
+    try:
+        for key, job in queue:
+            if AI_DEADLINE[0] - time.monotonic() < 30:
+                print(f'AI: бюджет времени исчерпан, в очереди осталось карточек: {len(queue)}')
+                break
+            if analyse_and_send(db, json.loads(job), key=key, queued=True):
+                queue = queue[1:]
+            else:
+                break  # ИИ недоступен — остальные тоже ждут следующего запуска
+    finally:
+        AI_DEADLINE[0] = None
 
 
 def kv(db, k, v=None):
@@ -613,16 +655,19 @@ def main():
             db.commit()
             print(f'Отправлено в Telegram: {len(picked)}')
             if agent_on:
-                import time
-                AI_DEADLINE[0] = time.monotonic() + AI_BUDGET_SEC
-                for job, *_ in picked:
-                    analyse_and_send(db, job)
-                AI_DEADLINE[0] = None
+                enqueue_cards(db, [job for job, *_ in picked])
         else:
             waiting = db.execute("SELECT count(*) FROM seen WHERE score IS NOT NULL AND id NOT IN (SELECT id FROM sent)").fetchone()[0]
             print(f'Новых подходящих заказов для отправки нет (подходящих неотправленных за всё время: {waiting}, свежих за сутки среди них нет)')
             for jid, found_at, sc in db.execute("SELECT id, found_at, score FROM seen WHERE score IS NOT NULL AND id NOT IN (SELECT id FROM sent) ORDER BY found_at DESC LIMIT 8"):
                 print(f'  ждёт: {jid[:60]} · найден {found_at[:16]} · {sc} б.')
+        if agent_on:
+            if not kv(db, 'requeued_failed_v1'):  # разово: карточки 15.12, не получившие разбор из-за перегрузки ИИ
+                since = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
+                n = db.execute("UPDATE drafts SET status = 'queued:0' WHERE status = 'new' AND ai = 'null' AND updated >= ?", (since,)).rowcount
+                kv(db, 'requeued_failed_v1', n)
+                print(f'AI: повторно в очереди карточек без разбора: {n}')
+            process_queue(db)
         if errors:
             raise SystemExit('Ошибки источников или Telegram: ' + '; '.join(errors))
 
