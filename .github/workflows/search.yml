@@ -52,7 +52,14 @@ jobs:
           key: sent-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             sent-
+      - name: Probe public project pages with Playwright
+        if: ${{ inputs.mail_diag == 'browser_probe' }}
+        run: |
+          python3 -m pip install playwright
+          python3 -m playwright install chromium
+          python3 browser_probe.py
       - name: Collect, score and send new matching orders right away (max 5 a day)
+        if: ${{ inputs.mail_diag != 'browser_probe' }}
         env:
           TEST_TELEGRAM: ${{ inputs.test_telegram }}
           DIGEST: ${{ github.event.schedule == '5 6 * * *' || inputs.digest }}
@@ -78,7 +85,7 @@ jobs:
           path: eval.json
           retention-days: 1
       - name: Save history
-        if: always()
+        if: ${{ always() && inputs.mail_diag != 'browser_probe' }}
         uses: actions/cache/save@v4
         with:
           path: vacancies.sqlite3
