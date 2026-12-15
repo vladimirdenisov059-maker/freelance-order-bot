@@ -545,6 +545,9 @@ def main():
                 scored = sum(score(j)[0] is not None for j in unique.values())
                 sent = sum(bool(db.execute('SELECT 1 FROM sent WHERE id = ?', (key,)).fetchone()) for key in unique)
                 print(f'Проверка {source}: записей {len(selected)}, уникальных {len(unique)}, уже в базе {seen}, подходят по письму {scored}, отправлялись {sent}')
+                for j in unique.values():
+                    points, why = score(j)
+                    print(f'Оценка {source}: {j["title"][:160]} | {why}')
             return
         if os.getenv('AGENT_EVAL') == 'true':  # сравнение моделей без Telegram: результат в файл-артефакт
             run_eval(db)
