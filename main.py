@@ -607,6 +607,37 @@ def main():
                 handle_updates(db)
             except Exception as exc:
                 print('Updates error:', type(exc).__name__)
+        if os.getenv('MAIL_DIAG') == 'spam_move':
+            import imaplib, email
+            from email.utils import parseaddr
+            from email.header import decode_header, make_header
+            with imaplib.IMAP4_SSL('imap.yandex.ru', timeout=30) as box:
+                box.login(os.environ['MAIL_USERNAME'], os.environ['MAIL_APP_PASSWORD'])
+                _, folders = box.list()
+                junk = [line for line in folders if line and b'\\Junk' in line]
+                if len(junk) != 1 or 'MOVE' not in box.capabilities: raise RuntimeError('Safe move unavailable')
+                folder = junk[0].rsplit(b' ', 1)[-1].decode('ascii')
+                status, _ = box.select(folder)
+                if status != 'OK': raise RuntimeError('Cannot open spam')
+                status, data = box.uid('search', None, 'FROM', 'news@kwork.ru')
+                if status != 'OK': raise RuntimeError('Cannot search spam')
+                uids = data[0].split()
+                if len(uids) > 25: raise RuntimeError('Too many messages')
+                moved = 0
+                for uid in uids:
+                    status, rows = box.uid('fetch', uid, '(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT)])')
+                    if status != 'OK': raise RuntimeError('Cannot inspect header')
+                    raw = next((r[1] for r in rows if isinstance(r, tuple) and isinstance(r[1], bytes)), None)
+                    if not raw: raise RuntimeError('Header missing')
+                    msg = email.message_from_bytes(raw)
+                    sender = parseaddr(msg.get('From', ''))[1].casefold()
+                    subject = str(make_header(decode_header(msg.get('Subject', '')))).casefold()
+                    if sender != 'news@kwork.ru' or 'проект' not in subject: continue
+                    status, _ = box.uid('MOVE', uid, 'INBOX')
+                    if status != 'OK': raise RuntimeError('Move failed')
+                    moved += 1
+                print('Kwork: перемещено из спама во входящие:', moved)
+            return
         if os.getenv('MAIL_DIAG') == 'spam_check':
             import imaplib, email
             with imaplib.IMAP4_SSL('imap.yandex.ru', timeout=30) as box:
