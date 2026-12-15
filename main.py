@@ -672,6 +672,7 @@ def main():
             for shape, count in shapes.most_common(): print('Kwork форма ссылки:', shape, count)
             return
         if os.getenv('MAIL_DIAG') == 'kwork_detail':
+            import re
             jobs = mailbox_jobs(os.environ['MAIL_USERNAME'], os.environ['MAIL_APP_PASSWORD'])
             for j in jobs:
                 if j['source'] == 'Kwork' and ('описание карточек' in j['title'].casefold() or 'поздравление' in j['title'].casefold()):
