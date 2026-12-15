@@ -67,5 +67,28 @@ class MailBlocks(unittest.TestCase):
         self.assertEqual(db.execute('SELECT found_at FROM seen').fetchone()[0], '2026-12-15')
 
 
+
+class MailRetry(unittest.TestCase):
+    def test_retry_after_dropped_connection(self):
+        import imaplib
+        import mail_orders
+        calls = []
+
+        def flaky(user, password):
+            calls.append(1)
+            if len(calls) == 1:
+                raise imaplib.IMAP4.abort('socket error: EOF')
+            return iter([{'id': 'fl:x'}])
+        with patch.object(mail_orders, '_mailbox_jobs_once', side_effect=flaky):
+            self.assertEqual(mail_orders.mailbox_jobs('u', 'p', pause=0), [{'id': 'fl:x'}])
+        self.assertEqual(len(calls), 2)
+
+    def test_gives_up_after_attempts(self):
+        import mail_orders
+        with patch.object(mail_orders, '_mailbox_jobs_once', side_effect=OSError('unreachable')):
+            with self.assertRaises(OSError):
+                mail_orders.mailbox_jobs('u', 'p', attempts=2, pause=0)
+
+
 if __name__ == '__main__':
     unittest.main()

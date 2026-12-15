@@ -157,8 +157,20 @@ def message_jobs(raw):
                'description': '', 'category': '', 'origin': 'mail'}
 
 
-def mailbox_jobs(username, password):
-    """Read recent INBOX messages in read-only mode; no status changes or deletion."""
+def mailbox_jobs(username, password, attempts=3, pause=15):
+    """Read recent INBOX messages in read-only mode; retries on dropped IMAP connections."""
+    import time
+    for attempt in range(attempts):
+        try:
+            return list(_mailbox_jobs_once(username, password))
+        except (imaplib.IMAP4.abort, OSError) as exc:
+            print(f'Почта: обрыв соединения ({type(exc).__name__}), попытка {attempt + 1} из {attempts}')
+            if attempt == attempts - 1:
+                raise
+            time.sleep(pause)
+
+
+def _mailbox_jobs_once(username, password):
     since = (datetime.now(timezone.utc) - timedelta(days=4)).strftime('%d-%b-%Y')
     with imaplib.IMAP4_SSL('imap.yandex.ru', timeout=30) as box:
         box.login(username, password)
