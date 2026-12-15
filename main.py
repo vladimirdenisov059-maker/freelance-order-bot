@@ -215,20 +215,11 @@ def rescore_saved(db):
     db.commit()
 
 
-def moscow_midnight_utc():
-    msk = datetime.now(timezone.utc) + timedelta(hours=3)
-    return (datetime(msk.year, msk.month, msk.day, tzinfo=timezone.utc) - timedelta(hours=3)).isoformat()
-
-
 def pick(db):
-    """Свежие подходящие заказы (найдены за последние сутки), ещё не отправленные; не больше DIGEST_SIZE за день по Москве."""
-    sent_today = db.execute('SELECT count(*) FROM sent WHERE sent_at >= ?', (moscow_midnight_utc(),)).fetchone()[0]
-    left = max(0, DIGEST_SIZE - sent_today)
-    if not left:
-        return []
+    """Свежие подходящие заказы (найдены за последние сутки), ещё не отправленные; не больше DIGEST_SIZE за один запуск."""
     fresh_since = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
     rows = db.execute("SELECT id, data, score, why FROM seen WHERE score IS NOT NULL AND (id LIKE 'fl:%' OR id LIKE 'hh:%' OR id LIKE 'mail-kwork:%') "
-                      "AND id NOT IN (SELECT id FROM sent) AND found_at >= ? ORDER BY score DESC, found_at DESC LIMIT ?", (fresh_since, left)).fetchall()
+                      "AND id NOT IN (SELECT id FROM sent) AND found_at >= ? ORDER BY score DESC, found_at DESC LIMIT ?", (fresh_since, DIGEST_SIZE)).fetchall()
     return [(json.loads(d), sc, why, i) for i, d, sc, why in rows]
 
 
@@ -605,7 +596,7 @@ def main():
         errors, stats = collect(db, sources)
         rescore_saved(db)
         print(f"Новых заказов: {stats['new']}, подходят профилю: {stats['kept']}, дополнено описанием из писем: {stats.get('enriched', 0)}")
-        # Заказы отправляются сразу, в том запуске, где найдены (не больше DIGEST_SIZE в день).
+        # Заказы отправляются сразу, в том запуске, где найдены (не больше DIGEST_SIZE за запуск, без суточного лимита).
         picked = pick(db)
         if dry:
             print(re.sub(r'<[^>]+>', '', digest_text([(j, sc, why) for j, sc, why, _ in picked])))
@@ -619,10 +610,8 @@ def main():
                 for job, *_ in picked:
                     analyse_and_send(db, job)
         else:
-            sent_today = db.execute('SELECT count(*) FROM sent WHERE sent_at >= ?', (moscow_midnight_utc(),)).fetchone()[0]
-            waiting = db.execute("SELECT count(*), min(found_at) FROM seen WHERE score IS NOT NULL AND id NOT IN (SELECT id FROM sent)").fetchone()
-            print(f'Новых подходящих заказов для отправки нет. Отправлено сегодня: {sent_today} из {DIGEST_SIZE}; '
-                  f'подходящих неотправленных всего: {waiting[0]} (самый ранний найден {waiting[1]})')
+            waiting = db.execute("SELECT count(*) FROM seen WHERE score IS NOT NULL AND id NOT IN (SELECT id FROM sent)").fetchone()[0]
+            print(f'Новых подходящих заказов для отправки нет (подходящих неотправленных за всё время: {waiting}, свежих за сутки среди них нет)')
             for jid, found_at, sc in db.execute("SELECT id, found_at, score FROM seen WHERE score IS NOT NULL AND id NOT IN (SELECT id FROM sent) ORDER BY found_at DESC LIMIT 8"):
                 print(f'  ждёт: {jid[:60]} · найден {found_at[:16]} · {sc} б.')
         if errors:

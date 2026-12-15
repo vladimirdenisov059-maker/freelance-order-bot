@@ -103,18 +103,12 @@ class SendImmediately(unittest.TestCase):
         db.execute('INSERT INTO seen VALUES (?, ?, ?, ?, ?)', ('fl:old', json.dumps({'title': 'old'}), 99, 'x', (now - timedelta(hours=30)).isoformat()))
         return db, now
 
-    def test_fresh_only_best_first_and_daily_cap(self):
+    def test_fresh_only_best_first_five_per_run_no_daily_cap(self):
         db, now = self.db()
         self.assertEqual([p[3] for p in main.pick(db)], ['fl:0', 'fl:1', 'fl:2', 'fl:3', 'fl:4'])
-        for n in range(3):
-            db.execute('INSERT INTO sent VALUES (?, ?)', (f'fl:{n}', now.isoformat()))
-        self.assertEqual([p[3] for p in main.pick(db)], ['fl:3', 'fl:4'])
-
-    def test_nothing_after_five_today(self):
-        db, now = self.db()
         for n in range(5):
             db.execute('INSERT INTO sent VALUES (?, ?)', (f'fl:{n}', now.isoformat()))
-        self.assertEqual(main.pick(db), [])
+        self.assertEqual([p[3] for p in main.pick(db)], ['fl:5', 'fl:6'])  # следующий запуск того же дня — ещё отправляет
 
 
 if __name__ == '__main__':
