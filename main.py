@@ -607,6 +607,22 @@ def main():
                 handle_updates(db)
             except Exception as exc:
                 print('Updates error:', type(exc).__name__)
+        if os.getenv('MAIL_DIAG') == 'spam_check':
+            import imaplib, email
+            with imaplib.IMAP4_SSL('imap.yandex.ru', timeout=30) as box:
+                box.login(os.environ['MAIL_USERNAME'], os.environ['MAIL_APP_PASSWORD'])
+                status, folders = box.list()
+                junk = [line for line in folders if line and b'\\Junk' in line]
+                print('Спам: обнаружено папок', len(junk), '; MOVE:', 'MOVE' in box.capabilities)
+                if len(junk) != 1:
+                    raise RuntimeError('Cannot identify spam folder uniquely')
+                folder = junk[0].rsplit(b' ', 1)[-1].decode('ascii')
+                status, _ = box.select(folder, readonly=True)
+                if status != 'OK': raise RuntimeError('Cannot open spam')
+                status, data = box.uid('search', None, 'FROM', 'news@kwork.ru')
+                if status != 'OK': raise RuntimeError('Cannot search spam')
+                print('Спам Kwork: писем от news@kwork.ru', len(data[0].split()))
+            return
         if os.getenv('MAIL_DIAG') == 'confirm':  # разово: подтвердить пересылку Mail.ru (по просьбе владельца)
             confirm_forwarding(os.environ['MAIL_USERNAME'], os.environ['MAIL_APP_PASSWORD'])
             return
