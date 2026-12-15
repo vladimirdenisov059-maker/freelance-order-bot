@@ -169,10 +169,10 @@ def send_text(text):
         raise RuntimeError('Telegram did not accept the message')
 
 
-def digest_text(rows):
+def digest_text(rows, header='Новые заказы'):
     if not rows:
-        return '<b>Подборка заказов</b>\nСегодня подходящих заказов не нашлось.'
-    parts = [f'<b>Подборка заказов: {len(rows)}</b>']
+        return '<b>Новые заказы</b>\nПодходящих новых заказов пока нет.'
+    parts = [f'<b>{header}: {len(rows)}</b>']
     for n, (job, points, why) in enumerate(rows, 1):
         parts.append(f"\n<b>{n}. {html.escape(job['title'][:150])}</b>\n{html.escape(job['source'])} · {points} баллов\n"
                      f"Почему: {html.escape(why)}\n{html.escape(job['description'][:220])}…\n{html.escape(job['url'])}")
@@ -215,9 +215,20 @@ def rescore_saved(db):
     db.commit()
 
 
+def moscow_midnight_utc():
+    msk = datetime.now(timezone.utc) + timedelta(hours=3)
+    return (datetime(msk.year, msk.month, msk.day, tzinfo=timezone.utc) - timedelta(hours=3)).isoformat()
+
+
 def pick(db):
-    rows = db.execute("SELECT id, data, score, why FROM seen WHERE score IS NOT NULL AND (id LIKE 'fl:%' OR id LIKE 'hh:%' OR id LIKE 'mail-kwork:%') AND id NOT IN (SELECT id FROM sent) "
-                      "AND found_at >= datetime('now', '-3 days') ORDER BY score DESC, found_at DESC LIMIT ?", (DIGEST_SIZE,)).fetchall()
+    """Свежие подходящие заказы (найдены за последние сутки), ещё не отправленные; не больше DIGEST_SIZE за день по Москве."""
+    sent_today = db.execute('SELECT count(*) FROM sent WHERE sent_at >= ?', (moscow_midnight_utc(),)).fetchone()[0]
+    left = max(0, DIGEST_SIZE - sent_today)
+    if not left:
+        return []
+    fresh_since = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
+    rows = db.execute("SELECT id, data, score, why FROM seen WHERE score IS NOT NULL AND (id LIKE 'fl:%' OR id LIKE 'hh:%' OR id LIKE 'mail-kwork:%') "
+                      "AND id NOT IN (SELECT id FROM sent) AND found_at >= ? ORDER BY score DESC, found_at DESC LIMIT ?", (fresh_since, left)).fetchall()
     return [(json.loads(d), sc, why, i) for i, d, sc, why in rows]
 
 
@@ -594,23 +605,21 @@ def main():
         errors, stats = collect(db, sources)
         rescore_saved(db)
         print(f"Новых заказов: {stats['new']}, подходят профилю: {stats['kept']}, дополнено описанием из писем: {stats.get('enriched', 0)}")
-        today = (datetime.now(timezone.utc) + timedelta(hours=3)).date().isoformat()  # дата по Москве
-        if os.getenv('DIGEST') == 'true' and not dry and kv(db, 'last_digest') == today:
-            print('Подборка сегодня уже отправлена — повтор не шлём')
-        elif os.getenv('DIGEST') == 'true':
-            picked = pick(db)
-            text = digest_text([(j, sc, why) for j, sc, why, _ in picked])
-            if dry:
-                print(re.sub(r'<[^>]+>', '', text))
-            else:
-                send_text(text)
-                for *_, job_id in picked:
-                    db.execute('INSERT OR IGNORE INTO sent VALUES (?, ?)', (job_id, datetime.now(timezone.utc).isoformat()))
-                db.commit()
-                kv(db, 'last_digest', today)
-                if agent_on:
-                    for job, *_ in picked:
-                        analyse_and_send(db, job)
+        # Заказы отправляются сразу, в том запуске, где найдены (не больше DIGEST_SIZE в день).
+        picked = pick(db)
+        if dry:
+            print(re.sub(r'<[^>]+>', '', digest_text([(j, sc, why) for j, sc, why, _ in picked])))
+        elif picked:
+            send_text(digest_text([(j, sc, why) for j, sc, why, _ in picked]))
+            for *_, job_id in picked:
+                db.execute('INSERT OR IGNORE INTO sent VALUES (?, ?)', (job_id, datetime.now(timezone.utc).isoformat()))
+            db.commit()
+            print(f'Отправлено в Telegram: {len(picked)}')
+            if agent_on:
+                for job, *_ in picked:
+                    analyse_and_send(db, job)
+        else:
+            print('Новых подходящих заказов для отправки нет')
         if errors:
             raise SystemExit('Ошибки источников или Telegram: ' + '; '.join(errors))
 
