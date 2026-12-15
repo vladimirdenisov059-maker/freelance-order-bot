@@ -6,7 +6,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from email.header import decode_header, make_header
 from html.parser import HTMLParser
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
 
 
 class Links(HTMLParser):
@@ -109,6 +109,10 @@ def project_link(url):
             m = re.fullmatch(r'/projects/(\d{1,15})(?:/view)?/?', p.path)
             if m:
                 return 'mail-kwork:' + m[1], 'Kwork', f'https://kwork.ru/projects/{m[1]}/view'
+            if p.path == '/new_offer':
+                ids = parse_qs(p.query).get('project', [])
+                if len(ids) == 1 and re.fullmatch(r'\d{1,15}', ids[0]):
+                    return 'mail-kwork:' + ids[0], 'Kwork', f'https://kwork.ru/projects/{ids[0]}/view'
         if host in ('fl.ru', 'www.fl.ru'):
             m = re.match(r'^/projects/(\d{1,15})(?:/|$)', p.path)
             if m:
@@ -143,6 +147,9 @@ def message_jobs(raw):
         if match[0] in seen or not (title or subject.strip()):
             continue
         seen.add(match[0])
+        # Kwork puts links at the end of each card; following text is another card.
+        if match[1] == 'Kwork':
+            description = ''
         yield {'id': match[0], 'source': match[1], 'url': match[2], 'title': (title or subject.strip())[:250],
                'description': description, 'category': '', 'origin': 'mail'}
     for url, label in links:
