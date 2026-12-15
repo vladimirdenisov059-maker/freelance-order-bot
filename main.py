@@ -538,6 +538,14 @@ def main():
             return
         if os.getenv('MAIL_DIAG') == 'true':  # диагностика ящика без текста писем
             mailbox_diagnostics(os.environ['MAIL_USERNAME'], os.environ['MAIL_APP_PASSWORD'])
+            jobs = list(mailbox_jobs(os.environ['MAIL_USERNAME'], os.environ['MAIL_APP_PASSWORD']))
+            for source in ('FL.ru', 'Kwork'):
+                selected = [j for j in jobs if j['source'] == source]
+                unique = {j['id']: j for j in selected}
+                seen = sum(bool(db.execute('SELECT 1 FROM seen WHERE id = ?', (key,)).fetchone()) for key in unique)
+                scored = sum(score(j)[0] is not None for j in unique.values())
+                sent = sum(bool(db.execute('SELECT 1 FROM sent WHERE id = ?', (key,)).fetchone()) for key in unique)
+                print(f'Проверка {source}: записей {len(selected)}, уникальных {len(unique)}, уже в базе {seen}, подходят по письму {scored}, отправлялись {sent}')
             return
         if os.getenv('AGENT_EVAL') == 'true':  # сравнение моделей без Telegram: результат в файл-артефакт
             run_eval(db)
