@@ -79,6 +79,9 @@ def score(job):
     cat = job.get('category', '').casefold()
     if any(w in cat for w in ('программ', 'бот', 'ai', 'ии', 'автоматиз')):
         points += 2
+    personal = job.get('origin') == 'mail' and job.get('source') == 'FL.ru' and points > 0
+    if personal:  # письмо FL «Заказы для вас» уже отобрано под специализации пользователя
+        points += 1
     if rub and rub >= 20000:
         points += 2
     elif rub and rub >= 10000:
@@ -86,6 +89,8 @@ def score(job):
     if points < MIN_SCORE:
         return None, 'мало совпадений с профилем'
     reasons = ', '.join(sorted(strong) + sorted(medium - strong))
+    if personal:
+        reasons += ' · FL: заказ для вас'
     money = (raw + (' в час' if hourly else '')) if raw else 'бюджет не указан'
     return points, f'{reasons} · {money}'
 

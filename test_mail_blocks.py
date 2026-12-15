@@ -45,6 +45,14 @@ class MailBlocks(unittest.TestCase):
         jobs = list(message_jobs(fl_message()))
         self.assertIsNotNone(main.score(jobs[1])[0])
 
+    def test_personal_fl_mail_bonus_needs_a_real_skill_match(self):
+        illustration = list(message_jobs(fl_message()))[0]
+        self.assertIsNotNone(main.score(illustration)[0])
+        self.assertIn('заказ для вас', main.score(illustration)[1])
+        montage = dict(illustration, title='Монтаж трейлера для игры', description='Смонтировать трейлер 1 минута')
+        self.assertIsNone(main.score(montage)[0])
+        self.assertIsNone(main.score(dict(illustration, origin=None, description='Иллюстрация к каталогу'))[0])
+
     def test_saved_title_only_order_is_enriched(self):
         db = sqlite3.connect(':memory:')
         db.execute('CREATE TABLE seen (id TEXT PRIMARY KEY, data TEXT, score INTEGER, why TEXT, found_at TEXT NOT NULL)')
